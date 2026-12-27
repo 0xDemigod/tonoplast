@@ -381,6 +381,8 @@ def test_s6_real_subprocess_crash_restart_and_corrupt_workspace_metadata_recover
     ws = tmp_path / "proc_ws"
     db = tmp_path / "proc_db.duckdb"
     env = dict(os.environ)
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (src, env.get("PYTHONPATH"))))
     env["TONOPLAST_DEMO_MODE"] = "false"
 
     # Subprocess 1: ingest + approve + flush cleanly

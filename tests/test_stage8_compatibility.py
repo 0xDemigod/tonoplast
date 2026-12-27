@@ -107,6 +107,8 @@ def test_s8_locale_currency_timezone_and_ascii_cli_execution(tmp_path, monkeypat
 
     # Execute CLI subprocess under strict ASCII stdio encoding + EUR currency
     env = dict(os.environ)
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (src, env.get("PYTHONPATH"))))
     env["PYTHONIOENCODING"] = "ascii"
     env["TONOPLAST_CURRENCY_CODE"] = "EUR"
     out_xlsx = tmp_path / "pack.xlsx"
