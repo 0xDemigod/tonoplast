@@ -64,7 +64,7 @@ export function ApReconciliationTab({
 }: ApReconciliationTabProps) {
   const [filterMode, setFilterMode] = useState<'all' | 'disputed' | 'flagged'>('all');
   const [search, setSearch] = useState('');
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [copiedInv, setCopiedInv] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -84,11 +84,13 @@ export function ApReconciliationTab({
     });
   }, [apRows, filterMode, search]);
 
-  const activeRow = filtered[selectedIdx] || filtered[0] || null;
+  const selectedIdx = Math.max(0, filtered.findIndex((row) => row.invoice_line_id === selectedId));
+  const activeRow = filtered[selectedIdx] ?? null;
 
   const stepRow = (delta: number) => {
     if (!filtered.length) return;
-    setSelectedIdx((prev) => (prev + delta + filtered.length) % filtered.length);
+    const next = filtered[(selectedIdx + delta + filtered.length) % filtered.length];
+    setSelectedId(String(next.invoice_line_id));
     setInspectorOpen(true);
   };
 
@@ -210,7 +212,7 @@ export function ApReconciliationTab({
               type="button"
               onClick={() => {
                 setFilterMode('all');
-                setSelectedIdx(0);
+                setSelectedId(null);
               }}
               className={`px-2 py-0.5 font-medium rounded-xs ${filterMode === 'all' ? 'bg-forest text-white' : 'text-moss'}`}
             >
@@ -220,7 +222,7 @@ export function ApReconciliationTab({
               type="button"
               onClick={() => {
                 setFilterMode('disputed');
-                setSelectedIdx(0);
+                setSelectedId(null);
               }}
               className={`px-2 py-0.5 font-medium rounded-xs ${filterMode === 'disputed' ? 'bg-danger text-white' : 'text-moss'}`}
             >
@@ -230,7 +232,7 @@ export function ApReconciliationTab({
               type="button"
               onClick={() => {
                 setFilterMode('flagged');
-                setSelectedIdx(0);
+                setSelectedId(null);
               }}
               className={`px-2 py-0.5 font-medium rounded-xs ${filterMode === 'flagged' ? 'bg-forest text-white' : 'text-moss'}`}
             >
@@ -247,7 +249,7 @@ export function ApReconciliationTab({
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                setSelectedIdx(0);
+                setSelectedId(null);
               }}
               placeholder="Invoice, PO, SKU... (/)"
               className="h-7 w-44 rounded-sm border border-border bg-ivory pl-6 pr-2 text-[11px] text-ink focus:border-forest"
@@ -305,17 +307,17 @@ export function ApReconciliationTab({
                   const selected = idx === selectedIdx;
                   return (
                     <tr
-                      key={idx}
+                      key={String(row.invoice_line_id)}
                       tabIndex={0}
                       aria-selected={selected}
                       onClick={() => {
-                        setSelectedIdx(idx);
+                        setSelectedId(String(row.invoice_line_id));
                         setInspectorOpen(true);
                       }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setSelectedIdx(idx);
+                          setSelectedId(String(row.invoice_line_id));
                           setInspectorOpen(true);
                         }
                       }}
