@@ -1723,6 +1723,11 @@ def test_item_master_material_and_multiline_po_item_aliases(tmp_path) -> None:
             ("PO-DEMO-7710", 10, "MAT-DEMO-100", 250.0, "EA"),
             ("PO-DEMO-7710", 20, "MAT-DEMO-200", 100.0, "KG"),
         ]
+        triage_rows = api.state.client.conn.execute(
+            "SELECT po_line_number_ref, po_ordered_qty, operational_verdict "
+            "FROM tonoplast.vw_triage_dispatch_queue ORDER BY po_line_number_ref"
+        ).fetchall()
+        assert triage_rows == [(10, 250.0, "CLEAN_MATCH"), (20, 100.0, "CLEAN_MATCH")]
 
 
 def test_netsuite_and_dynamics365_po_and_inventory_round_trip(tmp_path) -> None:

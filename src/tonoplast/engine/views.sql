@@ -280,7 +280,8 @@ SELECT
         ELSE 'RECONCILED_PENDING_REVIEW'
     END AS harmonization_state,
     sr.anomaly_type,
-    sr.ingested_at
+    sr.ingested_at,
+    sr.po_ordered_qty AS po_line_ordered_qty
 FROM sku_resolved sr
 LEFT JOIN tonoplast.ASN_PLANNER_OVERRIDES ov
     ON sr.asn_line_id = ov.asn_line_id
@@ -558,7 +559,7 @@ po_rollup AS (
 ),
 triage_base AS (
     SELECT
-        a.*,
+        a.* EXCLUDE (po_line_ordered_qty),
         (po.po_number IS NOT NULL) AS po_matched,
         COALESCE(
             cb.affected_lines,
@@ -567,7 +568,7 @@ triage_base AS (
         COALESCE(cb.gross_required_qty, 0.0) AS gross_required_qty,
         COALESCE(cb.true_pickable_atp_qty, 0.0) AS true_pickable_atp_qty,
         COALESCE(cb.phantom_inventory_qty, 0.0) AS phantom_inventory_qty,
-        COALESCE(cb.po_ordered_qty, po.po_total_ordered_qty, 0.0) AS po_ordered_qty,
+        COALESCE(a.po_line_ordered_qty, cb.po_ordered_qty, po.po_total_ordered_qty, 0.0) AS po_ordered_qty,
         COALESCE(cb.min_hours_to_stop_legacy, 48.0) AS min_hours_to_stop_legacy,
         COALESCE(cb.min_hours_to_stop_harmonized, 48.0) AS min_hours_to_stop_harmonized,
         CASE WHEN a.transmission_seq > 1 THEN 0.0 ELSE COALESCE(cb.revenue_at_risk_legacy, 0.0) END AS revenue_at_risk_legacy,
