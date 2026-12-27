@@ -7,10 +7,19 @@ import threading
 from fastapi.testclient import TestClient
 
 from tonoplast.api.server import create_app
+from tonoplast.desktop.updater import get_current_version
 from tonoplast.engine import reset_shared_clients
 from tonoplast.engine.client import _DUCKDB_LOCK
 from tonoplast.engine.paths import resolve_asset_path, resolve_web_dist_dir
 from tonoplast.ingestion import TEMPLATE_TABLE_ORDER
+
+
+def test_api_version_matches_package(tmp_path) -> None:
+    app = create_app(data_dir=str(tmp_path), db_path=":memory:", demo_mode=True, shared=False)
+    expected = get_current_version()
+    assert app.version == expected
+    with TestClient(app) as client:
+        assert client.get("/openapi.json").json()["info"]["version"] == expected
 
 
 def test_spa_dist_and_static_assets_served(tmp_path) -> None:
