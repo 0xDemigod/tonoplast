@@ -141,6 +141,40 @@ def test_ingestion_missing_fields_honest_defaults_and_warnings() -> None:
     assert float(legacy_rep.dataframe.iloc[0]["unit_price"]) == 42.5
 
 
+@pytest.mark.filterwarnings("error:Downcasting object dtype arrays on .fillna:FutureWarning")
+def test_ingestion_fills_object_defaults_before_explicit_coercion() -> None:
+    """Object columns must keep supplied values and fill nulls without silent downcasting."""
+    orders = pd.DataFrame({
+        "po_number": ["PO-1", "PO-2"],
+        "internal_part_num": ["PART-A", "PART-B"],
+        "ordered_qty": [10, 20],
+        "line_number": [5, None],
+        "unit_price": [2.5, None],
+        "supplier_id": ["VENDOR-1", " "],
+    }, dtype=object)
+    report = validate_and_prepare_table(orders, "PURCHASE_ORDER_LINES")
+    assert report.is_valid
+    assert report.dataframe["line_number"].tolist() == [5, 1]
+    assert report.dataframe["line_number"].dtype.kind == "i"
+    assert report.dataframe["unit_price"].tolist() == [2.5, 0.0]
+    assert report.dataframe["unit_price"].dtype.kind == "f"
+    assert report.dataframe["supplier_id"].tolist() == ["VENDOR-1", "UNSPECIFIED"]
+    assert any("unit_price" in warning for warning in report.warnings)
+
+    cross_refs = pd.DataFrame({
+        "supplier_id": ["VENDOR-1", "VENDOR-1"],
+        "supplier_part_num": ["V-A", "V-B"],
+        "internal_part_num": ["PART-A", "PART-B"],
+        "is_active": [False, None],
+        "mapping_confidence": [0.8, None],
+    }, dtype=object)
+    report = validate_and_prepare_table(cross_refs, "SUPPLIER_CATALOG_CROSS_REF")
+    assert report.is_valid
+    assert report.dataframe["is_active"].tolist() == [False, True]
+    assert report.dataframe["is_active"].dtype.kind == "b"
+    assert report.dataframe["mapping_confidence"].tolist() == [0.8, 0.95]
+
+
 def test_unmatched_po_and_short_against_po_surface_in_queue(tmp_path) -> None:
     """ASNs with unknown PO numbers or short PO quantities must appear in triage_queue without BOM data."""
     api = create_app(data_dir=str(tmp_path), db_path=":memory:", demo_mode=False, shared=False)
