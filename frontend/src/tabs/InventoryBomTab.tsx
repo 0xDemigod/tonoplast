@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, Search } from 'lucide-react';
 import type { WorkspaceConfigDto } from '../lib/api';
 import { downloadCsv, formatCurrency, safeNumber } from '../lib/format';
@@ -131,7 +131,7 @@ export function InventoryBomTab({ config, bomRows, inventoryRows, onGoImport }: 
             onClick={() =>
               downloadCsv(
                 subView === 'bom' ? 'tonoplast_bom_starvation.csv' : 'tonoplast_true_atp.csv',
-                subView === 'bom' ? bomRows : filteredInv,
+                subView === 'bom' ? groupedBom.flatMap((group) => group.rows) : filteredInv,
               )
             }
             className="h-7 px-2.5 rounded-sm border border-border bg-surface hover:border-forest text-[11px] font-semibold text-ink inline-flex items-center gap-1"
@@ -210,9 +210,8 @@ export function InventoryBomTab({ config, bomRows, inventoryRows, onGoImport }: 
                   const collapsed = Boolean(collapsedLines[group.lineId]);
                   const critLine = group.minHours < 24;
                   return (
-                    <>
+                    <Fragment key={group.lineId}>
                       <tr
-                        key={`grp-${group.lineId}`}
                         tabIndex={0}
                         aria-expanded={!collapsed}
                         onClick={() => toggleLine(group.lineId)}
@@ -283,7 +282,7 @@ export function InventoryBomTab({ config, bomRows, inventoryRows, onGoImport }: 
                             </tr>
                           );
                         })}
-                    </>
+                    </Fragment>
                   );
                 })}
               </tbody>
