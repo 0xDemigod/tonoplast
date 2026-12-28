@@ -289,7 +289,7 @@ export function ImportMapperTab({ onRefresh, initialTable, tableRowCounts }: Imp
                 <span className="font-semibold text-moss uppercase">Source File (CSV / XLSX / PDF)</span>
                 <input
                   type="file"
-                  accept=".csv,.xlsx,.xlsm,.xls,.pdf"
+                  accept=".csv,.xlsx,.xlsm,.pdf"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (!f) return;
@@ -450,7 +450,7 @@ export function ImportMapperTab({ onRefresh, initialTable, tableRowCounts }: Imp
                 </div>
                 <input
                   type="file"
-                  accept=".csv,.xlsx,.xlsm,.xls,.pdf"
+                  accept=".csv,.xlsx,.xlsm,.pdf"
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];

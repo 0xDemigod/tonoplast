@@ -22,7 +22,7 @@ from tonoplast.ingestion.loader import (
     validate_and_prepare_table,
 )
 
-SUPPORTED_TABULAR_SUFFIXES = (".csv", ".xlsx", ".xlsm", ".xls")
+SUPPORTED_TABULAR_SUFFIXES = (".csv", ".xlsx", ".xlsm")
 
 
 class _ThreadedUvicornServer(uvicorn.Server):

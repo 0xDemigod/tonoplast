@@ -16,6 +16,7 @@ from tonoplast.ingestion import (
     auto_map_columns,
     build_interactive_explicit_mapping,
     build_mapping_profile,
+    list_excel_sheets,
     load_tabular_file,
     parse_mapping_profile,
     suggest_column_mapping,
@@ -108,6 +109,19 @@ def test_csv_and_excel_ingestion_auto_mapping(tmp_path) -> None:
     bad_rep = validate_and_prepare_table(bad_df, "ASN_LINES_RAW")
     assert bad_rep.is_valid is False
     assert "po_number_ref" in bad_rep.missing_required
+
+
+def test_legacy_xls_rejected_with_actionable_message() -> None:
+    """Legacy BIFF .xls must be refused clearly, not fail inside ZIP/openpyxl."""
+    from tonoplast.cli import SUPPORTED_TABULAR_SUFFIXES
+
+    assert ".xls" not in SUPPORTED_TABULAR_SUFFIXES
+    # OLE2/BIFF magic bytes of a legacy .xls workbook.
+    legacy_xls = bytes.fromhex("d0cf11e0a1b11ae1") + b"\x00" * 512
+    with pytest.raises(ValueError, match=r"Legacy \.xls files are not supported.*\.xlsx or \.csv"):
+        load_tabular_file(legacy_xls, filename="legacy.xls")
+    with pytest.raises(ValueError, match=r"Legacy \.xls files are not supported"):
+        list_excel_sheets(legacy_xls, filename="legacy.XLS")
 
 
 def test_ingestion_missing_fields_honest_defaults_and_warnings() -> None:
