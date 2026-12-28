@@ -622,7 +622,16 @@ _MAX_XLSX_EXPANSION_RATIO = 100.0
 
 
 def _is_excel_filename(name: str) -> bool:
-    return name.lower().endswith((".xlsx", ".xlsm", ".xls"))
+    return name.lower().endswith((".xlsx", ".xlsm"))
+
+
+def _raise_if_legacy_xls(name: str) -> None:
+    """Reject legacy BIFF .xls explicitly instead of failing in the ZIP/openpyxl parser."""
+    if name.lower().endswith(".xls"):
+        raise ValueError(
+            "Legacy .xls files are not supported. "
+            "Please re-save the file as .xlsx or .csv and try again."
+        )
 
 
 def _validate_excel_zip_safety(source: str | Path | bytes | BinaryIO) -> None:
@@ -669,6 +678,7 @@ def _validate_excel_zip_safety(source: str | Path | bytes | BinaryIO) -> None:
 def list_excel_sheets(source: str | Path | bytes | BinaryIO, filename: str | None = None) -> List[str]:
     """Return worksheet names for Excel files, or an empty list for CSV files."""
     name = filename or (str(source) if isinstance(source, (str, Path)) else "upload.csv")
+    _raise_if_legacy_xls(name)
     if not _is_excel_filename(name):
         return []
     import openpyxl
@@ -865,6 +875,7 @@ def load_tabular_file(
 ) -> pd.DataFrame:
     """Loads a CSV, Excel (.xlsx/.xlsm), or text PDF table into a DataFrame preserving string ERP IDs."""
     name = filename or (str(source) if isinstance(source, (str, Path)) else "upload.csv")
+    _raise_if_legacy_xls(name)
     if name.lower().endswith(".pdf"):
         return _load_pdf_tables(source)
     if _is_excel_filename(name):
