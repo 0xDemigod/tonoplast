@@ -136,7 +136,16 @@ export function TriageTab({
   useEffect(() => {
     if (!activeRow) return;
     applyRowToForm(activeRow);
-  }, [activeRowId]);
+  }, [
+    activeRowId,
+    activeRow?.resolved_part_num,
+    activeRow?.internal_part_num,
+    activeRow?.harmonized_shipped_qty,
+    activeRow?.raw_shipped_qty,
+    activeRow?.canonical_uom,
+    activeRow?.harmonized_eta_date,
+    activeRow?.sku_match_method,
+  ]);
 
   const populateForm = (row: Record<string, unknown>) => {
     setSelectedAsn(String(row.asn_line_id || ''));
