@@ -1507,9 +1507,13 @@ def validate_and_prepare_table(
             elif default_val is None:
                 pass
             else:
-                if df[col].isna().any() and col in table_warnings:
-                    warnings.append(table_warnings[col])
-                df[col] = df[col].fillna(default_val)
+                na_mask = df[col].isna()
+                if na_mask.any():
+                    if col in table_warnings:
+                        warnings.append(
+                            f"Column '{col}' contained {int(na_mask.sum())} empty/NA value(s) — defaulted to {default_val}."
+                        )
+                    df[col] = df[col].astype(object).fillna(default_val)
 
     for num_col in _NUMERIC_COLUMNS_BY_TABLE.get(table_key, ()):
         if num_col in df.columns:

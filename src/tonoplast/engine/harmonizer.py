@@ -264,7 +264,7 @@ def normalize_uom_quantity(
         return 0.0
 
     tgt_canon = UOM_SYNONYM_MAP.get(tgt, tgt)
-    if src in {"DZN", "DOZ", "DOZEN"} and tgt_canon in ea_synonyms:
+    if src in {"DZN", "DOZ", "DOZEN", "DZ"} and tgt_canon in ea_synonyms:
         return round(qty * 12.0, 2)
     if src in {"GROSS", "GRS"} and tgt_canon in ea_synonyms:
         return round(qty * 144.0, 2)
@@ -311,11 +311,27 @@ def normalize_uom_quantity(
         return round(qty * 1000.0, 2)
     if src in {"ML", "MILLILITER"} and tgt in {"LTR", "L", "LITER", "LITRE"}:
         return round(qty / 1000.0, 3)
+    if src == "GAL" and tgt == "LTR":
+        return round(qty * 3.785411784, 3)
+    if src == "LTR" and tgt == "GAL":
+        return round(qty / 3.785411784, 3)
+    if src == "QT" and tgt == "LTR":
+        return round(qty * 0.946352946, 3)
+    if src == "LTR" and tgt == "QT":
+        return round(qty / 0.946352946, 3)
 
     if src in {"MTR", "M", "METER"} and tgt in {"MM", "MILLIMETER"}:
         return round(qty * 1000.0, 2)
     if src in {"MM", "MILLIMETER"} and tgt in {"MTR", "M", "METER"}:
         return round(qty / 1000.0, 3)
+    if src == "FT" and tgt == "MTR":
+        return round(qty * 0.3048, 3)
+    if src == "MTR" and tgt == "FT":
+        return round(qty / 0.3048, 3)
+    if src == "YD" and tgt == "MTR":
+        return round(qty * 0.9144, 3)
+    if src == "MTR" and tgt == "YD":
+        return round(qty / 0.9144, 3)
 
     if src in {"BOX", "BAG", "CRATE", "PACK", "PK", "PALLET", "CASE", "CTN", "PKT"} and tgt == "KG":
         if unit_weight_kg and unit_weight_kg > 0:

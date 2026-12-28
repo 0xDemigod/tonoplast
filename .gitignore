@@ -34,6 +34,7 @@ data/raw/
 data/processed/
 data/exports/
 data/*.csv
+qa/external_benchmarks/downloads/
 *.parquet
 *.db
 *.duckdb
