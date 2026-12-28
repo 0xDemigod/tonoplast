@@ -19,15 +19,27 @@ Powered by embedded **DuckDB** columnar SQL, deterministic Python UOM/SKU/date h
 
 ## Live Preview
 
-### Reconciliation Queue (`:8000`)
-Surfaces unmatched purchase orders, SKU/UOM conversions, short shipments, and duplicate notices alongside physical warehouse True ATP and BOM shortages:
+### Dispatch Exception Queue & 3-Way AP Cash Defense (`:8000`)
+Surfaces unmatched purchase orders, SKU/UOM conversions, short shipments, and duplicate notices alongside physical warehouse True ATP, BOM shortages, and pre-payment 3-way AP invoice audits:
 
-![Tonoplast Operational Reconciliation Queue](assets/screenshots/cockpit-triage.png)
+![Tonoplast Operational Dispatch Exception Queue](assets/screenshots/cockpit-triage.png)
+
+![Tonoplast 3-Way AP Cash Defense](assets/screenshots/cockpit-ap-audit.png)
 
 ### Exported 6-Sheet Reconciliation Workbook (`tonoplast_reconciliation_pack.xlsx`)
 Download the currency-neutral 6-sheet audit pack (`Executive_Summary`, `ASN_Reconciliation`, `True_ATP_&_Phantom_Stock`, `BOM_Starvation_Risks`, `AP_3Way_Reconciliation`, `SHA256_Audit_Ledger`) directly from the UI or `GET /api/v1/export/reconciliation`:
 
 ![Tonoplast Exported 6-Sheet Excel Reconciliation Pack](assets/screenshots/reconciliation-workbook.png)
+
+---
+
+## Verified Benchmarks & Offline Pilot Audit
+
+- **BPI Challenge 2019 (Real SAP P2P, 5,000-item CC BY 4.0 sample):** `4,678` 3-way items reconciled in `1.74s`; caught `57/57` (`100%`) excess/unreceipted invoices with `0` false flags across `4,125` clean matches.
+- **City of Austin Commodity POs (`3ebq-e9iz`):** `324,415` real PO rows ingested into DuckDB in `3.63s`; `7/7` core PO headers auto-mapped, `98.92%` UOM row coverage (`40` real UOM codes).
+- **ZUGFeRD/Factur-X Corpus:** `79/151` ruled-table B2B PDF invoices (`793` rows, `0` crashes in `15.53s`) extracted verbatim via `tonoplast[pdf]`.
+- **QA Scale & Privacy (`v0.3.7`):** `1,000,000` rows in `30.05s` (`1.17s` recursive BOM), `F1 = 1.00` chaos matching, `0` non-loopback network calls.
+- **Want a 15-Minute Offline Pilot Audit?** Keep all data on your laptop and request a guided walkthrough in [GitHub Discussions](https://github.com/tonoplast-labs/tonoplast/discussions/new?category=q-a&title=15-Min+Offline+Pilot+Audit+Request) or on [LinkedIn](https://www.linkedin.com/company/tonoplast/).
 
 ---
 

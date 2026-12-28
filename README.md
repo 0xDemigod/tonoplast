@@ -79,15 +79,31 @@ Tonoplast ships as a single local application (**FastAPI REST API + React Cockpi
 
 ## Live Preview: Operational Cockpit & Audit Export
 
-### 1. Reconciliation Queue (`http://localhost:8000`)
-Surfaces unmatched POs, supplier SKU/UOM conversions, short shipments, and duplicate notices alongside physical True ATP stock and production shortage exposure:
+### 1. Dispatch Exception Queue & 3-Way AP Cash Defense (`http://localhost:8000`)
+Surfaces unmatched POs, supplier SKU/UOM conversions, short shipments, and duplicate notices alongside physical True ATP stock, production shortage exposure, and pre-payment 3-way AP invoice audits:
 
-![Tonoplast Operational Reconciliation Queue](assets/screenshots/cockpit-triage.png)
+![Tonoplast Operational Dispatch Exception Queue](assets/screenshots/cockpit-triage.png)
+
+![Tonoplast 3-Way AP Cash Defense](assets/screenshots/cockpit-ap-audit.png)
 
 ### 2. Exported 6-Sheet Excel Reconciliation Pack (`tonoplast_reconciliation_pack.xlsx`)
 One-click currency-neutral workbook export (`GET /api/v1/export/reconciliation`) containing `Executive_Summary`, `ASN_Reconciliation`, `True_ATP_&_Phantom_Stock`, `BOM_Starvation_Risks`, `AP_3Way_Reconciliation`, and `SHA256_Audit_Ledger`:
 
 ![Tonoplast Exported 6-Sheet Excel Reconciliation Pack](assets/screenshots/reconciliation-workbook.png)
+
+---
+
+## Verified Benchmarks & Offline Pilot Audit
+
+Tonoplast's benchmarks strictly separate independent third-party public datasets, QA scale/privacy checks (`v0.3.7`), and our synthetic plant model (`seed=202610`):
+
+- **Third-Party SAP P2P (`BPI Challenge 2019`, 5,000-item CC BY 4.0 sample):** Reconciled `4,678` 3-way PO items (`32,686` SAP events) in `1.74s`; flagged `57/57` (`100%`) excess/unreceipted invoices with `0` false positives across `4,125` clean matches. See [External Benchmarks (`qa/EXTERNAL_BENCHMARKS.md`)](qa/EXTERNAL_BENCHMARKS.md).
+- **Third-Party Public POs (`City of Austin 3ebq-e9iz`):** Loaded, validated, and ingested `324,415` real procurement rows (`169,591` POs, `5,797` vendors) into DuckDB in `3.63s`; `7/7` core PO headers auto-mapped, `98.92%` UOM row coverage (`40` real UOM codes), `0` invalid dates.
+- **Third-Party B2B PDFs (`ZUGFeRD/corpus`):** Extracted `79/151` ruled-table PDF invoices (`793` rows, `0` crashes in `15.53s`) via `tonoplast[pdf]`, flagging `72` borderless/stylesheet layouts cleanly without mangling text.
+- **QA Scale, Chaos & Privacy (`v0.3.7`):** `1,000,000` rows reconciled in `30.05s` (`1.17s` recursive BOM), `F1 = 1.00` golden SKU chaos matching (`0` fabricated weight estimates), and `0` non-loopback outbound calls ([Release Readiness](qa/RELEASE_READINESS.md)).
+- **Reference Plant Model (`seed=202610`):** `30.5%` pre-payment AP leak blocked (`9.79M` of `32.11M`), `207.60M` false stoppage alarms cleared, and `13,855` phantom units isolated ([Case Study](docs/case-studies/3-way-ap-and-shortage-recovery.md)).
+
+> **Book a 15-Minute Offline Audit (Design Partner / Pilot #1 Open):** Want to test one anonymized week of your POs, GRNs, and vendor invoices locally on your own laptop with zero cloud uploads? Open a quick request in [GitHub Discussions](https://github.com/tonoplast-labs/tonoplast/discussions/new?category=q-a&title=15-Min+Offline+Pilot+Audit+Request) or message our [LinkedIn Page](https://www.linkedin.com/company/tonoplast/). You can also scrub vendor names and prices locally before sharing headers using [`scripts/anonymize_export.py`](scripts/anonymize_export.py).
 
 ---
 

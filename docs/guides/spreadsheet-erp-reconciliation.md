@@ -26,7 +26,7 @@ When `TONOPLAST_DEMO_MODE=false`, Tonoplast initializes empty DuckDB schema tabl
 
 ## Step 2: Download Starter Templates & Map Columns Automatically
 
-Download a 10-sheet Excel starter workbook (`00_UPLOAD_GUIDE` + 9 canonical sheets) from **Tab 3 (`3. Import & Templates`)** or the API:
+Download a 10-sheet Excel starter workbook (`00_UPLOAD_GUIDE` + 9 canonical sheets) from **Import & Column Mapper** or the API:
 
 ```bash
 curl -o tonoplast_starter_templates.xlsx "http://localhost:8000/api/v1/templates?include_examples=true"
@@ -49,7 +49,7 @@ Common column names (`Vendor SKU`, `Qty`, `Unit`, `PO No`, `ETA`, `Physical Qty`
 
 ## Step 3: Export Your 6-Sheet Reconciliation Workbook
 
-Once uploaded, export an audit-ready `.xlsx` workbook in one click from **Tab 1**, **Tab 6**, the sidebar, or the API:
+Once uploaded, export an audit-ready `.xlsx` workbook in one click from the top command bar (**Export XLSX**), the **Data** menu, or the API:
 
 ```bash
 curl -o tonoplast_reconciliation_pack.xlsx http://localhost:8000/api/v1/export/reconciliation

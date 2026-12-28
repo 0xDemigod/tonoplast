@@ -19,7 +19,7 @@
 No. Tonoplast Community runs 100% offline/on-premises on `.csv` and `.xlsx` exports using embedded DuckDB. Optional ERP and EDI connectors are planned for external Open Core commercial plugins via [`tonoplast.plugins`](https://github.com/tonoplast-labs/tonoplast/blob/main/src/tonoplast/engine/plugins.py).
 
 ### How does Tonoplast start on first boot?
-Tonoplast initializes empty DuckDB tables (`0` synthetic rows) by default (`TONOPLAST_DEMO_MODE=false`) and provides downloadable CSV and 10-sheet `.xlsx` starter templates in **Tab 3 (`3. Import & Templates`)** or via `GET /api/v1/templates`. You can also load a sample plant dataset in one click from Tab 1 or the sidebar.
+Tonoplast initializes empty DuckDB tables (`0` synthetic rows) by default (`TONOPLAST_DEMO_MODE=false`) and provides downloadable CSV and 10-sheet `.xlsx` starter templates in **Import & Column Mapper** or via `GET /api/v1/templates`. You can also load a sample plant dataset in one click from **Dispatch Exception Queue** or the **Workspace** menu.
 
 ### Does Tonoplast support currencies besides INR?
 Yes. Set `TONOPLAST_CURRENCY_CODE` (`USD`, `EUR`, `GBP`, `INR`, etc.), optional `TONOPLAST_CURRENCY_SYMBOL`, `TONOPLAST_TIMEZONE`, and `TONOPLAST_NUMBER_FORMAT` (`auto`, `indian` for `L/Cr`, or `compact` for `K/M/B`).

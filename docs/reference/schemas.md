@@ -2,7 +2,7 @@
 
 Tonoplast normalizes incoming `.csv`, `.xlsx`, and `.xlsm` files via [`src/tonoplast/ingestion/loader.py`](https://github.com/tonoplast-labs/tonoplast/blob/main/src/tonoplast/ingestion/loader.py) before syncing into DuckDB (`src/tonoplast/engine/schema.sql`).
 
-Headers are normalized with lowercase alphanumeric underscores (`re.sub(r"[^a-z0-9]+", "_", col.strip().lower()).strip("_")`), so `"In Quality Insp."` matches `"in_quality_insp"`, `"Purchasing Document"` matches `"purchasing_document"`, and `"Shipped Qty"` matches `"shipped_qty"`. Custom headers can also be mapped interactively in **Tab 3 (Import & Templates)** or via `explicit_mapping` on `POST /api/v1/ingest/{table_name}` without editing `loader.py`.
+Headers are normalized with lowercase alphanumeric underscores (`re.sub(r"[^a-z0-9]+", "_", col.strip().lower()).strip("_")`), so `"In Quality Insp."` matches `"in_quality_insp"`, `"Purchasing Document"` matches `"purchasing_document"`, and `"Shipped Qty"` matches `"shipped_qty"`. Custom headers can also be mapped interactively in **Import & Column Mapper** or via `explicit_mapping` on `POST /api/v1/ingest/{table_name}` without editing `loader.py`.
 
 ---
 
