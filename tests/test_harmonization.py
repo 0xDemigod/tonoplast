@@ -486,6 +486,64 @@ def test_multiline_po_cartesian_join_isolation(tmp_path) -> None:
     client.close()
 
 
+@pytest.mark.parametrize("ambiguous_line", [False, True])
+def test_po_reference_normalization_across_marts(tmp_path, ambiguous_line: bool) -> None:
+    client = TonoplastClient(data_dir=str(tmp_path), db_path=":memory:", demo_mode=True)
+    try:
+        client.ensure_data_loaded()
+        part = "ENG-CRD-42CR-04"  # Component in the demo BOM
+        po = dict(
+            po_line_id="PL-1", po_number=" Po-100 ", line_number=1, supplier_id="SUP-T2-202",
+            internal_part_num=part, ordered_qty=100.0, ordered_uom="EA", unit_price=5.0,
+            order_date="2026-10-01", promised_delivery_date="2026-10-12", po_line_status="OPEN",
+        )
+        lines = [po]
+        if ambiguous_line:
+            lines.append(dict(po, po_line_id="PL-2", po_number="PO-100", ordered_qty=200.0))
+        client.tables["PURCHASE_ORDER_LINES"] = pd.DataFrame(lines)
+        client.tables["ASN_LINES_RAW"] = pd.DataFrame([
+            dict(
+                asn_line_id=asn, asn_number=asn, supplier_id="SUP-T2-202", po_number_ref=ref,
+                po_line_number_ref=1, raw_supplier_sku=part, raw_shipped_qty=qty, raw_shipped_uom="EA",
+                raw_shipment_date="2026-10-11", raw_eta_date="2026-10-12", carrier_name="Carrier",
+                vehicle_lorry_no="T1", source_format="CSV", legacy_etl_status="PENDING_RECON",
+                anomaly_type="CLEAN", ingested_at="2026-10-11 08:00:00",
+            )
+            for asn, ref, qty in [("ASN-1", "po-100", 40.0), ("ASN-2", "PO-100 ", 60.0)]
+        ])
+        client.tables["SUPPLIER_INVOICES"] = pd.DataFrame([dict(
+            invoice_line_id="IL-1", invoice_number="INV-1", invoice_date="2026-10-13",
+            supplier_id="SUP-T2-202", po_number_ref=" pO-100", po_line_number_ref=1,
+            raw_supplier_sku=part, billed_qty=100.0, billed_uom="EA", billed_unit_price=5.0,
+            billed_line_amount=500.0, invoice_status="PENDING", ingested_at="2026-10-13 09:00:00",
+        )])
+
+        marts = client.compute_analytical_marts()
+        queue = marts["triage_queue"]
+        invoice, = marts["ap_reconciliation_mart"].to_dict(orient="records")
+        assert sorted(queue["po_number_ref"]) == ["PO-100 ", "po-100"]
+        assert invoice["po_number_ref"] == " pO-100"
+        if ambiguous_line:
+            # A normalized key must never fan out a shipment or approve an ambiguous invoice.
+            assert set(queue["operational_verdict"]) == {"UNMATCHED_PO"}
+            assert invoice["ap_verdict"] == "UNMATCHED_PO"
+            assert invoice["approved_payable_amount"] == 0.0
+            return
+
+        assert queue["po_exists"].all() and queue["po_matched"].all()
+        assert set(queue["sku_match_method"]) == {"EXACT_MATCH"}
+        risk = marts["bom_risk_mart"]
+        component = risk.loc[risk["component_part_num"] == part].iloc[0]
+        assert component["po_number"] == " Po-100 "
+        assert component["po_ordered_qty"] == component["harmonized_inbound_qty"] == 100.0
+        assert invoice["po_exists"] and invoice["po_line_matched"]
+        assert invoice["matched_asn_count"] == 2
+        assert invoice["effective_grn_received_qty"] == 100.0
+        assert invoice["ap_verdict"] == "CLEAN_3WAY_MATCH"
+    finally:
+        client.close()
+
+
 def test_dynamic_supplier_catalog_cross_ref_table(tmp_path) -> None:
     client = TonoplastClient(data_dir=str(tmp_path))
     client.ensure_data_loaded()

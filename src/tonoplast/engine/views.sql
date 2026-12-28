@@ -26,6 +26,19 @@ FROM tonoplast.WAREHOUSE_INVENTORY_LEDGER w
 JOIN tonoplast.ITEM_MASTER i
     ON w.internal_part_num = i.internal_part_num;
 
+-- Keep original PO numbers for display. A blank or ambiguous key must not
+-- match a single shipment or invoice to multiple purchase order lines.
+CREATE OR REPLACE VIEW tonoplast.vw_po_lines_keyed AS
+WITH keyed AS (
+    SELECT *, NULLIF(UPPER(TRIM(CAST(po_number AS VARCHAR))), '') AS normalized_po
+    FROM tonoplast.PURCHASE_ORDER_LINES
+)
+SELECT
+    * EXCLUDE (normalized_po),
+    CASE WHEN COUNT(*) OVER (PARTITION BY normalized_po, line_number) = 1
+         THEN normalized_po END AS po_key
+FROM keyed;
+
 -- 2. Harmonized ASN Lineage View (Deduplication, Relational Fast-Path, Python UDFs & Overrides)
 CREATE OR REPLACE VIEW tonoplast.vw_asn_harmonized_lineage AS
 WITH deduplicated_asn AS (
@@ -60,7 +73,7 @@ asn_prep AS (
         d.anomaly_type,
         d.ingested_at,
         d.transmission_seq,
-        (po_chk.po_number IS NOT NULL) AS po_exists,
+        (po_chk.po_key IS NOT NULL) AS po_exists,
         p.internal_part_num AS po_part_num,
         p.ordered_qty AS po_ordered_qty,
         p.ordered_uom AS po_ordered_uom,
@@ -73,12 +86,12 @@ asn_prep AS (
         MIN(CASE WHEN xref.supplier_id = 'GLOBAL' THEN UPPER(TRIM(xref.internal_part_num)) END) AS global_xref_part
     FROM deduplicated_asn d
     LEFT JOIN (
-        SELECT DISTINCT po_number
-        FROM tonoplast.PURCHASE_ORDER_LINES
+        SELECT DISTINCT po_key
+        FROM tonoplast.vw_po_lines_keyed
     ) po_chk
-        ON d.po_number_ref = po_chk.po_number
-    LEFT JOIN tonoplast.PURCHASE_ORDER_LINES p
-        ON d.po_number_ref = p.po_number
+        ON UPPER(TRIM(CAST(d.po_number_ref AS VARCHAR))) = po_chk.po_key
+    LEFT JOIN tonoplast.vw_po_lines_keyed p
+        ON UPPER(TRIM(CAST(d.po_number_ref AS VARCHAR))) = p.po_key
        AND COALESCE(d.po_line_number_ref, 1) = p.line_number
     LEFT JOIN tonoplast.SUPPLIER_MASTER s
         ON d.supplier_id = s.supplier_id
@@ -91,7 +104,7 @@ asn_prep AS (
         d.raw_supplier_sku, d.raw_shipped_qty, d.raw_shipped_uom, d.raw_shipment_date,
         d.raw_eta_date, d.carrier_name, d.vehicle_lorry_no, d.source_format,
         d.legacy_etl_status, d.anomaly_type, d.ingested_at, d.transmission_seq,
-        po_chk.po_number, p.internal_part_num, p.ordered_qty, p.ordered_uom,
+        po_chk.po_key, p.internal_part_num, p.ordered_qty, p.ordered_uom,
         s.supplier_name, s.tier_level, s.default_date_format
 ),
 asn_catalog_scoped AS (
@@ -352,7 +365,7 @@ inv_by_part AS (
 ),
 asn_line_agg AS (
     SELECT
-        po_number_ref,
+        UPPER(TRIM(CAST(po_number_ref AS VARCHAR))) AS po_key,
         resolved_part_num,
         COALESCE(po_line_number_ref, 1) AS po_line_number_ref,
         SUM(legacy_visible_qty) AS legacy_inbound_qty,
@@ -362,7 +375,7 @@ asn_line_agg AS (
     WHERE po_exists = TRUE
       AND COALESCE(legacy_etl_status, '') != 'HISTORICAL_ARCHIVE'
     GROUP BY
-        po_number_ref,
+        UPPER(TRIM(CAST(po_number_ref AS VARCHAR))),
         resolved_part_num,
         COALESCE(po_line_number_ref, 1)
 ),
@@ -380,9 +393,9 @@ po_lines_matched AS (
         COALESCE(a.legacy_inbound_qty, 0.0) AS legacy_inbound_qty,
         COALESCE(a.harmonized_inbound_qty, 0.0) AS harmonized_inbound_qty,
         COALESCE(a.asn_shipment_count, 0) AS asn_shipment_count
-    FROM tonoplast.PURCHASE_ORDER_LINES p
+    FROM tonoplast.vw_po_lines_keyed p
     LEFT JOIN asn_line_agg a
-        ON p.po_number = a.po_number_ref
+        ON p.po_key = a.po_key
        AND p.internal_part_num = a.resolved_part_num
        AND p.line_number = a.po_line_number_ref
     WHERE p.po_line_status = 'OPEN'
@@ -552,18 +565,18 @@ WITH comp_blast AS (
 ),
 po_rollup AS (
     SELECT
-        po_number,
+        po_key,
         SUM(ordered_qty) AS po_total_ordered_qty
-    FROM tonoplast.PURCHASE_ORDER_LINES
-    GROUP BY po_number
+    FROM tonoplast.vw_po_lines_keyed
+    GROUP BY po_key
 ),
 triage_base AS (
     SELECT
         a.* EXCLUDE (po_line_ordered_qty),
-        (po.po_number IS NOT NULL) AS po_matched,
+        (po.po_key IS NOT NULL) AS po_matched,
         COALESCE(
             cb.affected_lines,
-            CASE WHEN po.po_number IS NULL THEN 'UNMATCHED_PO' ELSE 'BUFFER_REPLENISHMENT' END
+            CASE WHEN po.po_key IS NULL THEN 'UNMATCHED_PO' ELSE 'BUFFER_REPLENISHMENT' END
         ) AS affected_lines,
         COALESCE(cb.gross_required_qty, 0.0) AS gross_required_qty,
         COALESCE(cb.true_pickable_atp_qty, 0.0) AS true_pickable_atp_qty,
@@ -580,13 +593,13 @@ triage_base AS (
         CASE WHEN a.transmission_seq > 1 THEN 0.0 ELSE COALESCE(cb.expedited_freight_cost, 0.0) END AS expedited_freight_cost
     FROM tonoplast.vw_asn_harmonized_lineage a
     LEFT JOIN po_rollup po
-        ON a.po_number_ref = po.po_number
+        ON UPPER(TRIM(CAST(a.po_number_ref AS VARCHAR))) = po.po_key
     LEFT JOIN comp_blast cb
         ON a.resolved_part_num = cb.resolved_part_num
     WHERE COALESCE(a.legacy_etl_status, '') != 'HISTORICAL_ARCHIVE'
       AND (
           a.legacy_etl_status IN ('QUARANTINED', 'PENDING_RECON')
-          OR po.po_number IS NULL
+          OR po.po_key IS NULL
           OR a.sku_match_method IN (
               'UNRESOLVED',
               'REVISION_MISMATCH_SUSPECTED',
@@ -628,14 +641,14 @@ ORDER BY tb.revenue_at_risk_net DESC, tb.po_matched ASC, tb.revenue_at_risk_lega
 CREATE OR REPLACE VIEW tonoplast.vw_ap_three_way_reconciliation AS
 WITH grn_by_po_line AS (
     SELECT
-        po_number_ref,
+        UPPER(TRIM(CAST(po_number_ref AS VARCHAR))) AS po_key,
         COALESCE(po_line_number_ref, 1) AS po_line_number_ref,
         SUM(harmonized_shipped_qty) AS harmonized_asn_received_qty,
         STRING_AGG(DISTINCT asn_number, ', ') AS matched_asn_numbers,
         COUNT(CASE WHEN transmission_seq = 1 THEN 1 END) AS matched_asn_count
     FROM tonoplast.vw_asn_harmonized_lineage
     WHERE COALESCE(legacy_etl_status, '') != 'HISTORICAL_ARCHIVE'
-    GROUP BY po_number_ref, COALESCE(po_line_number_ref, 1)
+    GROUP BY UPPER(TRIM(CAST(po_number_ref AS VARCHAR))), COALESCE(po_line_number_ref, 1)
 ),
 explicit_grn_named AS (
     SELECT
@@ -675,8 +688,8 @@ explicit_grn_by_po_line AS (
     GROUP BY po_key, po_line_number_ref
 ),
 po_chk_set AS (
-    SELECT DISTINCT po_number
-    FROM tonoplast.PURCHASE_ORDER_LINES
+    SELECT DISTINCT po_key
+    FROM tonoplast.vw_po_lines_keyed
 ),
 inv_prep AS (
     SELECT
@@ -694,7 +707,7 @@ inv_prep AS (
         COALESCE(inv.po_line_number_ref, 1) AS po_line_number_ref,
         COALESCE(NULLIF(TRIM(inv.grn_number_ref), ''), grn.matched_asn_numbers, '') AS grn_number_ref,
         inv.raw_supplier_sku,
-        (po_chk.po_number IS NOT NULL) AS po_exists,
+        (po_chk.po_key IS NOT NULL) AS po_exists,
         (po.po_line_id IS NOT NULL) AS po_line_matched,
         po.internal_part_num AS po_part_num,
         COALESCE(po.ordered_qty, 0.0) AS raw_po_ordered_qty,
@@ -756,9 +769,9 @@ inv_prep AS (
         inv.ingested_at
     FROM tonoplast.SUPPLIER_INVOICES inv
     LEFT JOIN po_chk_set po_chk
-        ON inv.po_number_ref = po_chk.po_number
-    LEFT JOIN tonoplast.PURCHASE_ORDER_LINES po
-        ON inv.po_number_ref = po.po_number
+        ON UPPER(TRIM(CAST(inv.po_number_ref AS VARCHAR))) = po_chk.po_key
+    LEFT JOIN tonoplast.vw_po_lines_keyed po
+        ON UPPER(TRIM(CAST(inv.po_number_ref AS VARCHAR))) = po.po_key
        AND COALESCE(inv.po_line_number_ref, 1) = po.line_number
     LEFT JOIN tonoplast.SUPPLIER_MASTER sup
         ON CASE
@@ -766,7 +779,7 @@ inv_prep AS (
                ELSE TRIM(inv.supplier_id)
            END = sup.supplier_id
     LEFT JOIN grn_by_po_line grn
-        ON inv.po_number_ref = grn.po_number_ref
+        ON UPPER(TRIM(CAST(inv.po_number_ref AS VARCHAR))) = grn.po_key
        AND COALESCE(inv.po_line_number_ref, 1) = grn.po_line_number_ref
     LEFT JOIN explicit_grn_by_po_line exp
         ON UPPER(TRIM(CAST(inv.po_number_ref AS VARCHAR))) = exp.po_key
@@ -784,7 +797,7 @@ inv_prep AS (
     GROUP BY
         inv.invoice_line_id, inv.invoice_number, inv.invoice_date, inv.supplier_id, sup.supplier_name,
         inv.po_number_ref, inv.po_line_number_ref, inv.grn_number_ref, inv.raw_supplier_sku,
-        po_chk.po_number, po.po_line_id, po.supplier_id, po.internal_part_num,
+        po_chk.po_key, po.po_line_id, po.supplier_id, po.internal_part_num,
         po.ordered_qty, po.ordered_uom, po.unit_price,
         inv.billed_qty, inv.billed_uom, inv.billed_unit_price, inv.billed_line_amount,
         exp.explicit_po_line_grn_qty, grn.harmonized_asn_received_qty, grn.matched_asn_numbers,
