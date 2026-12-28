@@ -84,7 +84,7 @@ export function ApReconciliationTab({
     });
   }, [apRows, filterMode, search]);
 
-  const selectedIdx = Math.max(0, filtered.findIndex((row) => row.invoice_line_id === selectedId));
+  const selectedIdx = Math.max(0, filtered.findIndex((row) => String(row.invoice_line_id ?? '') === selectedId));
   const activeRow = filtered[selectedIdx] ?? null;
 
   const stepRow = (delta: number) => {
