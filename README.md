@@ -38,26 +38,26 @@
 
 ## What Is Tonoplast & Why Does It Exist?
 
-Supply chain, procurement, warehouse, and finance teams run on spreadsheets exported from ERPs (SAP, TallyPrime, Zoho, Odoo, NetSuite, Dynamics 365), marketplaces (Shopify, Amazon FBA, quick-commerce), and vendor emails. In the real world, those exports almost never line up cleanly:
+Supply chain, procurement, warehouse, and finance teams run on spreadsheets exported from ERPs (SAP, TallyPrime, Zoho, Odoo, NetSuite, Dynamics 365), marketplaces (Shopify, Amazon FBA, quick-commerce), and vendor emails. Tonoplast solves **Enterprise Boundary Integrity**—the operational and cash breakdowns that happen whenever materials, orders, invoices, or payments cross between your books and external counterparties:
 
-- **Unit & Packaging Mismatches**: Your PO orders `1,000 EA`, while the supplier's dispatch notice (ASN) says `10 BOX_100` or `0.5 MT`.
-- **Supplier SKU Drift**: Vendors send `VND-BRG-4410-A` when your internal part number is `BRG-4410` — or transpose two digits (`4410` vs `4140`).
-- **Date Chaos**: One supplier sends `04/07/2026` (`DD/MM/YYYY`), another sends `07/04/2026` (`MM/DD/YYYY`), and another exports 5-digit Excel serial dates.
-- **Phantom Inventory**: Your ERP says `500` units are on hand, but `180` are already allocated to another work order and `120` are stuck in QA hold — leaving only `200` actually usable (**True ATP**).
-- **Hidden BOM Blast Radius**: A missing `₹50` / `$1` fastener can halt an entire assembly line, yet flat spreadsheets don't trace shortages across multi-level Bills of Materials (BOMs).
-- **AP Overbilling**: Accounts Payable accidentally pays duplicate bills, quantities higher than what the warehouse received (`GRN`), or unit rates above the contracted PO.
+- **Cross-Enterprise Dialect Mismatch**: Your PO orders `1,000 EA`, while the supplier's dispatch notice (ASN) says `10 BOX_100` or `0.5 MT`. Vendors send `VND-BRG-4410-A` instead of `BRG-4410`, transpose digits (`4410` vs `4140`), or mix `DD/MM/YYYY`, `MM/DD/YYYY`, and Excel date serials.
+- **Phantom Inventory**: Your ERP says `500` units are on hand, while `180` are allocated to work orders and `120` sit in QA hold—leaving only `200` usable (**True ATP**).
+- **Cascade Order & Production Starvation**: One missing low-cost fastener can halt an assembly line, yet flat spreadsheets fail to trace shortages across multi-level Bills of Materials (BOMs).
+- **Pre-Payment Vendor Overbilling**: Accounts Payable risks paying duplicate bills, unit rates above contracted POs, or quantities exceeding what the warehouse physically received (`GRN`).
 
-Rigid ERP gate rules either **quarantine valid shipments** (triggering false production-halt alarms) or **silently let bad data slip through** until the line stops or cash leaks out.
+Rigid ERP gates either **quarantine valid shipments** (triggering false production-halt alarms) or **silently let bad data pass** until lines stop or cash leaks out.
 
 ### Our Goal
 
-**Tonoplast** aims to be the **open, local-first, deterministic reconciliation engine** that sits between messy operational exports and your decisions — **without an ERP overhaul, without mandatory cloud uploads, and without black-box AI guessing numbers**.
+**Tonoplast** is an **open, local-first, deterministic boundary integrity engine** sitting between messy external exports and internal decisions—keeping sensitive vendor pricing, margins, and invoices strictly on your machine in embedded **DuckDB** SQL rather than forcing cloud uploads or an ERP overhaul.
 
 Our guiding engineering rule is **deterministic-edge reconciliation**:
 1. **Never fabricate inventory, prices, or dates.** Every missing field, ambiguous SKU, or unlinked PO is surfaced as an explicit, inspectable exception.
-2. **Keep every calculation reproducible and auditable.** All harmonization, True ATP, recursive BOM explosions, and 3-Way AP checks run in embedded **DuckDB** SQL + Python UDFs, backed by a sequential **SHA-256 override ledger**.
+2. **Keep every calculation reproducible and auditable.** Harmonization, True ATP, recursive BOM explosions, and 3-Way AP audits execute in **DuckDB** SQL + Python UDFs, backed by a sequential **SHA-256 override ledger**.
 3. **Make real-world rules community-extensible.** Column aliases, UOM synonyms, and reason codes live in Git-versioned YAML packs ([`src/tonoplast/rules/`](src/tonoplast/rules/)) so anyone can add support for a new ERP, marketplace, or edge case.
 
+> See the [Boundary Integrity Map (`ROADMAP.md`)](ROADMAP.md#core-business-problems-solved-boundary-integrity-map) for live vs. upcoming **Pre-PO Quote Normalization**, **Quick-Commerce (`Blinkit` / `Zepto` / `Instamart`) Deduction Recovery**, **Cross-Order Pegging**, and **Dead-Stock Capital** tracks.
+>
 > Want to help shape Tonoplast? **Don't wait for a pre-written `good first issue`.** If you spot a real bug, missing ERP/marketplace export format, UOM/date edge case, UI improvement, or missing test and open a valid issue, **you get assigned without question**. See [Contributing](#contribute--raise-an-issue-get-assigned-immediately) below.
 
 ---
@@ -68,9 +68,9 @@ Tonoplast ships as a single local application (**FastAPI REST API + React Cockpi
 
 | Stage | What Happens | Where in UI / API / Code |
 | :--- | :--- | :--- |
-| **1. Ingest & Auto-Map** | Upload `.csv`, `.xlsx`, or PDF tables (`tonoplast[pdf]`). Column headers are auto-mapped via YAML rule packs (`SAP`, `Tally`, `Zoho`, `Odoo`, `NetSuite`, `Dynamics 365`, `Shopify`, `Amazon FBA`). Missing optional fields raise transparent warnings instead of crashing. | **Import & Column Mapper**, `POST /api/v1/ingest/{table_name}`, `tonoplast validate`, [`src/tonoplast/ingestion/`](src/tonoplast/ingestion/) |
-| **2. Harmonize SKU, UOM & Dates** | Normalizes pack/weight/hardware UOMs (`BOX_100`, `PK_50`, `CRATE_40`, `DZN`, `GROSS`, `MT` ↔ `KG` ↔ `EA`), resolves vendor SKUs via `SUPPLIER_CATALOG_CROSS_REF` or guarded Jaro-Winkler (`>= 0.85` with revision & transposition checks), and parses mixed date formats. | [`src/tonoplast/engine/harmonizer.py`](src/tonoplast/engine/harmonizer.py), [`src/tonoplast/rules/`](src/tonoplast/rules/) |
-| **3. Triage & Approve Exceptions** | Flags `UNMATCHED_PO`, `SHORT_AGAINST_PO`, `INVALID_OR_MISSING_ETA`, `SKU_REVIEW_REQUIRED`, `CRITICAL_SHORT_SHIPMENT_EXPOSED`, and `DUPLICATE_PAYLOAD_SUPPRESSED`. Planners approve or roll back fixes into a local SHA-256 hash-chained ledger. | **Dispatch Exception Queue**, `vw_triage_dispatch_queue`, `AUDIT_LOG_LEDGER` |
+| **1. Ingest & Auto-Map** | Upload `.csv`, `.xlsx`/`.xlsm`, or ruled-table `.pdf` files (`tonoplast[pdf]`; legacy binary `.xls` is explicitly rejected with conversion guidance). Headers auto-map via YAML rule packs (`SAP`, `Tally`, `Zoho`, `Odoo`, `NetSuite`, `Dynamics 365`, `Shopify`, `Amazon FBA`, plus public procurement aliases) with optional column PII hashing (`TONOPLAST_PII_COLUMNS`). | **Import & Column Mapper**, `POST /api/v1/ingest/{table_name}`, `tonoplast validate`, [`src/tonoplast/ingestion/`](src/tonoplast/ingestion/) |
+| **2. Harmonize SKU, UOM & Dates** | Normalizes pack, weight, volume, and length units (`BOX_100`, `PK_50`, `CRATE_40`, `CTN`, `ROLL`, `DRUM`, `DZN`, `GROSS`, `MT ↔ KG ↔ EA`, `GAL/QT ↔ LTR`, `FT/YD ↔ MTR`), resolves vendor SKUs via `SUPPLIER_CATALOG_CROSS_REF` or guarded Jaro-Winkler (`>= 0.85` with revision & transposition checks), and parses mixed date formats. | [`src/tonoplast/engine/harmonizer.py`](src/tonoplast/engine/harmonizer.py), [`src/tonoplast/rules/`](src/tonoplast/rules/) |
+| **3. Triage, Approve & Alert** | Flags `UNMATCHED_PO`, `SHORT_AGAINST_PO`, `INVALID_OR_MISSING_ETA`, `SKU_REVIEW_REQUIRED`, `CRITICAL_SHORT_SHIPMENT_EXPOSED`, and `DUPLICATE_PAYLOAD_SUPPRESSED`. Planners approve or roll back fixes into a local SHA-256 hash-chained ledger, with optional Webhook/Slack notifications (`POST /api/v1/alerts/shortages`). | **Dispatch Exception Queue**, `vw_triage_dispatch_queue`, `AUDIT_LOG_LEDGER`, [`plugins.py`](src/tonoplast/engine/plugins.py) |
 | **4. True ATP & BOM Risk** | Computes physical **True ATP** (`max(0, Q_wms - Q_allocated - Q_hold)`) to expose phantom stock, then runs `WITH RECURSIVE` multi-level BOM explosions against `PRODUCTION_SCHEDULES` to quantify line coverage hours and stoppage exposure. | **Inventory & BOM Tree**, `vw_inventory_true_atp`, `vw_bom_line_starvation_risk` |
 | **5. What-If Simulation** | Models transit delays, QA quarantine spikes, and demand surges with an additive exposure attribution waterfall. | **What-If Disruption Planner**, `SIMULATION_PARAMETERS` |
 | **6. 3-Way AP Audit & Export** | Matches `PO ↔ ASN/GRN ↔ Supplier Invoice` to catch `DUPLICATE_INVOICE`, `RATE_ABOVE_PO`, `INVOICE_EXCEEDS_GRN`, and `SHORT_DELIVERY_VARIANCE` before payment release, and exports a currency-neutral 6-sheet `.xlsx` audit pack. | **3-Way AP Cash Defense**, **DuckDB SQL & Audit Ledger**, `GET /api/v1/export/reconciliation`, `tonoplast audit` |
@@ -79,10 +79,12 @@ Tonoplast ships as a single local application (**FastAPI REST API + React Cockpi
 
 ## Live Preview: Operational Cockpit & Audit Export
 
-### 1. Dispatch Exception Queue & 3-Way AP Cash Defense (`http://localhost:8000`)
-Surfaces unmatched POs, supplier SKU/UOM conversions, short shipments, and duplicate notices alongside physical True ATP stock, production shortage exposure, and pre-payment 3-way AP invoice audits:
+### 1. Dispatch Exception Queue, Column Mapper & 3-Way AP Cash Defense (`http://localhost:8000`)
+Surfaces unmatched POs, interactive CSV/XLSX/PDF column auto-mapping, supplier SKU/UOM conversions, short shipments, physical True ATP stock, production shortage exposure, and pre-payment 3-way AP invoice audits:
 
 ![Tonoplast Operational Dispatch Exception Queue](assets/screenshots/cockpit-triage.png)
+
+![Tonoplast Interactive Column Mapper](assets/screenshots/cockpit-column-mapper.png)
 
 ![Tonoplast 3-Way AP Cash Defense](assets/screenshots/cockpit-ap-audit.png)
 
@@ -155,6 +157,13 @@ Starts with a clean empty workspace (`TONOPLAST_DEMO_MODE=false`): download star
 - **Reconciliation Cockpit UI**: `http://localhost:8000`
 - **REST API & Swagger Docs**: `http://localhost:8000/docs`
 
+### Option D: Security, Privacy & Alerting Configuration ([`.env.example`](.env.example))
+
+- **Locale & Custom Rule Packs**: Configure `TONOPLAST_CURRENCY_CODE` (`INR`, `USD`, `EUR`, `GBP`), `TONOPLAST_CURRENCY_SYMBOL`, `TONOPLAST_TIMEZONE`, `TONOPLAST_NUMBER_FORMAT` (`auto`, `indian`, `compact`), and `TONOPLAST_RULE_PACKS`.
+- **API Auth, Upload Caps & Rate Limiting**: Protect `/api/v1/*` with `TONOPLAST_API_KEY`, cap payloads via `TONOPLAST_MAX_UPLOAD_MB` (`25` MB default), set `TONOPLAST_CORS_ORIGINS`, and throttle per-IP API traffic with `TONOPLAST_RATE_LIMIT_PER_MIN` (`HTTP 429` + `Retry-After`).
+- **Ingestion PII Hashing & Offline Anonymizer**: Hash sensitive columns on ingestion via `TONOPLAST_PII_COLUMNS` and `TONOPLAST_PII_SALT`, or scrub sample CSV/XLSX files offline with [`scripts/anonymize_export.py`](scripts/anonymize_export.py).
+- **Webhook & Slack Shortage Alerts**: Set `TONOPLAST_WEBHOOK_URL` (JSON) or `TONOPLAST_SLACK_WEBHOOK_URL` (`{"text": ...}`) to receive override events and trigger critical shortage alerts via `POST /api/v1/alerts/shortages`.
+
 ---
 
 ## Core Architecture & Repository Map
@@ -175,13 +184,13 @@ Starts with a clean empty workspace (`TONOPLAST_DEMO_MODE=false`): download star
 | Path | Purpose |
 | :--- | :--- |
 | [`src/tonoplast/rules/`](src/tonoplast/rules/) | Git-versioned YAML rule packs for table aliases, ERP/marketplace profiles, UOM synonyms, and reason codes |
-| [`src/tonoplast/ingestion/`](src/tonoplast/ingestion/) | CSV, Excel, and optional PDF (`tonoplast[pdf]`) ingestion, rule-pack loader, auto-mapper, and starter templates |
+| [`src/tonoplast/ingestion/`](src/tonoplast/ingestion/) | CSV, Excel, and optional PDF (`tonoplast[pdf]`) ingestion, rule-pack loader, auto-mapper, PII hashing, and starter templates |
 | [`src/tonoplast/engine/`](src/tonoplast/engine/) | DuckDB DDL (`schema.sql`), analytical views (`views.sql`), `harmonizer.py` UDFs, `TonoplastClient`, SHA-256 audit log, `plugins.py` |
-| [`src/tonoplast/api/`](src/tonoplast/api/) | FastAPI REST endpoints (`/api/v1/*`, `/health`) and static SPA host |
+| [`src/tonoplast/api/`](src/tonoplast/api/) | FastAPI REST endpoints (`/api/v1/*`, `/health`), API-key/rate-limit middleware, and static SPA host |
 | [`frontend/`](frontend/) | React + TypeScript + Tailwind Cockpit SPA (compiled into `src/tonoplast/web_dist/`) |
 | [`src/tonoplast/desktop/`](src/tonoplast/desktop/) | Persistent OS plant workspace storage (`workspaces.py`) and `pywebview` desktop launcher |
 | [`src/tonoplast/data_generator/`](src/tonoplast/data_generator/) | Deterministic manufacturing & chaos sample dataset generator (`seed=202610`) |
-| [`tests/`](tests/) | Automated `pytest` suite covering harmonization, SQL views, BOM explosion, 3-way AP, API, and UI smoke checks |
+| [`tests/`](tests/) | Automated `pytest` suite covering harmonization, SQL views, BOM explosion, 3-way AP, webhooks/rate limits/PII, external benchmarks, and UI smoke checks |
 
 ---
 
@@ -216,12 +225,14 @@ Tonoplast follows an Open Core model pairing this MIT-licensed Community codebas
 | Inventory (True ATP) and recursive BOM calculations | Included | Included | Included |
 | Shortage-risk cockpit dashboard & 6-sheet `.xlsx` export | Included | Included | Included |
 | Local Docker / Desktop deployment & REST API + Swagger docs | Included | Included | Included |
+| API key auth, IP rate limiting & ingestion PII hashing | Included | Included | Included |
+| Webhook & Slack alerts (overrides & critical shortages) | Included | Included | Included |
 | SAP / Oracle / other live ERP connectors | — | Included | Included |
 | EDI integration (X12 / EDIFACT) | — | Included | Included |
 | Multi-plant & multi-tenant management | — | Included | Included |
 | Role-based permissions (RBAC) & SSO (SAML / OIDC) | — | Included | Included |
 | Multi-step approval workflows & compliance audit exports | — | Included | Included |
-| Advanced alerting & escalation (Slack, Teams, PagerDuty) | — | Included | Included |
+| Teams, PagerDuty & multi-step escalation routing | — | Included | Included |
 | Managed upgrades & commercial support | — | Included | Included |
 | Managed hosting, automated backups & centralized monitoring | — | — | Included |
 
@@ -233,9 +244,13 @@ Extension interfaces for custom connectors, auth providers, and notification sin
 
 ```bash
 python -m pytest -v
+
+# Docs & frontend checks when editing docs/ or frontend/:
+mkdocs build --strict
+cd frontend && npm run build
 ```
 
-Covers UOM/SKU/date harmonization, YAML rule packs, DuckDB analytical SQL views, recursive multi-level BOM explosions, 3-way AP invoice audits, SHA-256 audit chain integrity, CSV/Excel/PDF ingestion, FastAPI REST endpoints, plugin hooks, scale benchmarks, and React Cockpit SPA integration.
+Covers UOM/SKU/date harmonization, YAML rule packs, DuckDB analytical SQL views, recursive multi-level BOM explosions, 3-way AP invoice audits, SHA-256 audit chain integrity, CSV/Excel/PDF ingestion, FastAPI REST endpoints, webhook/Slack sinks, rate limiting, PII hashing, external dataset regressions ([`tests/test_external_benchmarks.py`](tests/test_external_benchmarks.py)), scale benchmarks, and React Cockpit SPA integration.
 
 ---
 

@@ -10,10 +10,15 @@ Powered by embedded **DuckDB** columnar SQL, deterministic Python UOM/SKU/date h
 
 ## What Tonoplast Solves
 
-1. **Unmatched POs & Dispatch Exceptions**: Surfaces `UNMATCHED_PO`, `SHORT_AGAINST_PO`, `INVALID_OR_MISSING_ETA`, `SKU_REVIEW_REQUIRED`, and duplicates cleanly instead of silently dropping unlinked ASNs.
-2. **Supplier SKU Drift & Packaging Mismatches**: Maps uploaded vendor SKU aliases and converts `BOX_100`, `PK_50`, `CRATE_40`, `BAG_250`, `DZN`, and `MT` ↔ `KG` ↔ `EA` quantities deterministically inside DuckDB.
-3. **Phantom Warehouse Inventory (`True ATP`)**: Deducts unpickable allocations, physical cycle-count variance, and QA holds (`ATP = max(0, Q_wms - Q_allocated - Q_hold)`).
-4. **Multi-Level BOM, 3-Way AP Audit & 6-Sheet Excel Export**: Traces component deficits across arbitrary BOM depths (`WITH RECURSIVE`), blocks `RATE_ABOVE_PO` / `INVOICE_EXCEEDS_GRN` / `DUPLICATE_INVOICE` overbilling in `vw_ap_three_way_reconciliation`, and exports a currency-neutral `.xlsx` Reconciliation Pack (`GET /api/v1/export/reconciliation`).
+Tonoplast acts as the **boundary integrity layer** between messy external exports (suppliers, transporters, warehouses, marketplaces) and internal books—stopping silent cash leaks and surprise halts without replacing your ERP:
+
+1. **Cross-Enterprise Dialect Mismatch**: Harmonizes conflicting vendor SKU aliases, pack/weight units (`BOX_100`, `PK_50`, `MT ↔ KG ↔ EA`), and mixed regional dates while quarantining transposed digits or revision mismatches.
+2. **Pre-Payment Vendor Overbilling**: Audits `PO ↔ GRN/ASN ↔ Supplier Invoice` before payment release to catch duplicate bills, rates above PO, and invoices exceeding received physical quantities.
+3. **Phantom Stock & False Availability**: Separates paper ERP balances from usable `True ATP = max(0, Q_wms - Q_allocated - Q_hold)` so teams stop promising or building against committed or quarantined stock.
+4. **Cascade Order & Production Starvation**: Traces incoming supply and stock across multi-level BOMs (`WITH RECURSIVE`) to expose which component deficit or logistics delay will halt an assembly line—while clearing false alarms.
+5. **Silent Spreadsheet Fixes & Cloud Exposure**: Keeps sensitive pricing and bills 100% local in DuckDB while recording every human override in a verifiable SHA-256 ledger and 6-sheet `.xlsx` audit pack.
+
+> See the [Product Roadmap](https://github.com/tonoplast-labs/tonoplast/blob/main/ROADMAP.md#core-business-problems-solved-boundary-integrity-map) for upcoming **Pre-PO Quote Normalization**, **Quick-Commerce (`Blinkit` / `Zepto` / `Instamart`) Deduction Recovery**, **Cross-Order Pegging**, and **Dead-Stock Capital** modules.
 
 ---
 

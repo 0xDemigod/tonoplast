@@ -29,11 +29,11 @@ docker compose down
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
+pip install -e ".[dev,doc]"
 Copy-Item .env.example .env
 ```
 
-For PDF table ingestion, install the optional extra in the Python runtime: `pip install -e ".[dev,pdf]"`. For a packaged installation, use `pip install "tonoplast[pdf]"`.
+> Optional extras: install `.[pdf]` (`pip install "tonoplast[pdf]"`) for text/table/e-invoice PDF extraction, `.[ocr]` (`pip install "tonoplast[ocr]"`) for local offline RapidOCR + `pypdfium2` scanned PDF and mobile/WhatsApp quote photo intake, or `.[doc]` for both.
 
 ### Launch Services Locally
 
@@ -46,8 +46,10 @@ tonoplast serve --demo
 # Launch native desktop window with persistent local plant workspaces
 tonoplast desktop
 
-# Validate CSV/XLSX files against TABLE_SCHEMAS before loading
+# Validate CSV/XLSX spreadsheets or borderless PDFs, e-invoice XMLs, and quote photos
 tonoplast validate path/to/asn_lines_raw.csv --table ASN_LINES_RAW
+tonoplast validate path/to/vendor_invoice.pdf --json
+tonoplast validate path/to/whatsapp_quote.jpg --extraction-mode ocr --json
 
 # Run headless DuckDB reconciliation and export the 6-sheet workbook
 tonoplast audit --demo --out tonoplast_reconciliation_pack.xlsx
@@ -63,9 +65,9 @@ Or launch directly with Uvicorn:
 
 ## 3. Clean Plant Startup & Importing Real Data
 
-By default (`TONOPLAST_DEMO_MODE=false`), Tonoplast initializes empty DuckDB schema tables (`0` rows) and lets you load your own CSV/Excel/PDF files or click **Load Demo Plant Dataset** in **Dispatch Exception Queue** (or **Workspace → Load Demo Plant Dataset**) for evaluation.
+By default (`TONOPLAST_DEMO_MODE=false`), Tonoplast initializes empty DuckDB schema tables (`0` rows) and lets you load your own CSV, Excel, ruled/borderless PDF, Factur-X/ZUGFeRD/UBL XML, scanned PDF, or mobile quote photos (`.png`/`.jpg`) — or click **Load Demo Plant Dataset** in **Dispatch Exception Queue** (or **Workspace → Load Demo Plant Dataset**) for evaluation.
 
-Text-based PDFs with extractable tables are supported through pdfplumber. The loader uses table headers, preserves cell values as strings, removes repeated header rows, and records source-page numbers. Scanned/image-only files need OCR first. Supported Excel formats are `.xlsx` and `.xlsm`; re-save legacy `.xls` files as `.xlsx` or `.csv` before upload.
+Text-based and borderless PDFs are parsed locally via pdfplumber, embedded Factur-X/ZUGFeRD/UBL e-invoice XMLs are extracted with XXE checks, and scanned PDFs or mobile quote photos use the optional `.[ocr]` extra (`RapidOCR` + `pypdfium2`). Supported Excel formats are `.xlsx` and `.xlsm`; re-save legacy `.xls` files as `.xlsx` or `.csv` before upload.
 
 Download blank CSV or multi-sheet Excel templates from **Import & Column Mapper** (or the REST API):
 
@@ -73,7 +75,11 @@ Download blank CSV or multi-sheet Excel templates from **Import & Column Mapper*
 # Download a 10-sheet starter Excel workbook (guide + 9 canonical sheets)
 curl -o tonoplast_starter_templates.xlsx "http://localhost:8000/api/v1/templates?include_examples=true"
 
-# Upload a supplier CSV/XLSX sheet
+# Auto-classify & preview any uploaded document (PDF, photo, XML, CSV, XLSX)
+curl -X POST http://localhost:8000/api/v1/ingest/auto/preview \
+  -F "file=@path/to/vendor_invoice.pdf"
+
+# Upload a supplier CSV/XLSX/PDF sheet into a target canonical table
 curl -X POST http://localhost:8000/api/v1/ingest/ASN_LINES_RAW \
   -F "file=@path/to/supplier_dispatches.xlsx"
 

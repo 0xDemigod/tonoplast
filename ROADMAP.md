@@ -6,6 +6,24 @@ Our guiding architectural principle is **deterministic-edge reconciliation** (*n
 
 ---
 
+## Core Business Problems Solved (Boundary Integrity Map)
+
+In the broadest sense, Tonoplast solves **Enterprise Boundary Integrity**—the operational and financial breakdowns that happen whenever materials, orders, invoices, or money cross between a business and external counterparties (suppliers, warehouses, transporters, marketplaces):
+
+1. **Cross-Enterprise Dialect Mismatch `[Live]`:** Eliminates breakdowns when suppliers, warehouses, transporters, and partners use different SKU names, packaging units, date styles, and document formats for the exact same product.
+2. **Pre-Payment Vendor Overbilling `[Live]`:** Stops accounts from paying duplicate bills, rates higher than agreed POs, or invoices for goods that never physically arrived.
+3. **Platform & Freight Financial Incursions `[Planned — Track A/B]`:** Catches wrongful short-GRN claims, stacked penalties, buried ad-deductions, and transporter rate-card overcharges before recovery windows expire.
+4. **Phantom Stock & False Availability `[Live]`:** Exposes inventory that looks free on paper while actually being damaged, stuck in quality hold, missing on the floor, or reserved for another order.
+5. **Cascade Order & Production Starvation `[Live / Cross-Order Pegging Planned]`:** Predicts which missing part, late truck, or defect spike will halt an assembly line or miss a delivery deadline—and clears false shortage alarms.
+6. **Blind Buying & Price Creep `[Planned — Track A]`:** Stops overpaying when vendors send messy quotes with incomparable units, hidden freight, and gradual off-contract price increases.
+7. **Dead Stock, Expiry & Trapped Working Capital `[Planned]`:** Surfaces idle/slow-moving stock, near-expiry write-off risk, and uncollected damage/scheme/tax claims that freeze cash.
+8. **Silent Spreadsheet Manipulation `[Live]`:** Ends untracked manual Excel fixes where no one knows who altered a number or why, giving owners and auditors verifiable proof.
+9. **Forced Cloud & Credential Exposure `[Live]`:** Lets businesses audit sensitive vendor prices, margins, and bills locally without uploading trade secrets or handing portal logins to third parties.
+
+> **Unifying thesis:** Tonoplast sits at the edge of an enterprise to stop **silent cash incursions**, **frozen working capital (dead stock / missed claims)**, and **surprise operational halts** caused by mismatched external data.
+
+---
+
 ## Released — `v0.3.7` (Current Release)
 
 Built across `v0.1.0` through [`v0.3.7`](https://github.com/tonoplast-labs/tonoplast/releases/tag/v0.3.7), the Community core engine already ships:
