@@ -470,6 +470,7 @@ def test_hybrid_pdf_xml_visual_mismatch_and_mode_switching() -> None:
 
 
 def test_skewed_whatsapp_quote_photo_local_rapidocr() -> None:
+    pytest.importorskip("rapidocr_onnxruntime")
     buf = BytesIO()
     _build_quote_image(skew_deg=-2.0).save(buf, format="JPEG", quality=92)
 
@@ -490,6 +491,8 @@ def test_skewed_whatsapp_quote_photo_local_rapidocr() -> None:
 
 
 def test_scanned_image_only_pdf_auto_falls_back_to_ocr() -> None:
+    pytest.importorskip("pypdfium2")
+    pytest.importorskip("rapidocr_onnxruntime")
     buf = BytesIO()
     _build_quote_image(skew_deg=0.0).save(buf, format="PDF", resolution=150.0)
 
@@ -682,7 +685,7 @@ def test_api_auto_preview_header_overrides_and_formula_safe_export(
         assert p1.json()["row_count"] == 1
 
 
-def test_cli_validate_pdf_and_photo_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_validate_pdf_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     pdf_path = tmp_path / "borderless_bill.pdf"
     pdf_path.write_bytes(
         _build_text_pdf_bytes(
@@ -699,8 +702,6 @@ def test_cli_validate_pdf_and_photo_json(tmp_path: Path, capsys: pytest.CaptureF
             ]
         )
     )
-    photo_path = tmp_path / "quote.jpg"
-    _build_quote_image(skew_deg=0.0).save(photo_path, format="JPEG", quality=92)
 
     rc_pdf = cli_main(["validate", str(pdf_path), "--extraction-mode", "layout", "--json"])
     out_pdf = json.loads(capsys.readouterr().out)
@@ -708,6 +709,12 @@ def test_cli_validate_pdf_and_photo_json(tmp_path: Path, capsys: pytest.CaptureF
     assert out_pdf["ok"] is True
     assert out_pdf["results"][0]["table"] == "SUPPLIER_INVOICES"
     assert out_pdf["results"][0]["rows_loaded"] == 1
+
+
+def test_cli_validate_photo_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    pytest.importorskip("rapidocr_onnxruntime")
+    photo_path = tmp_path / "quote.jpg"
+    _build_quote_image(skew_deg=0.0).save(photo_path, format="JPEG", quality=92)
 
     rc_img = cli_main(["validate", str(photo_path), "--json"])
     out_img = json.loads(capsys.readouterr().out)
