@@ -27,7 +27,7 @@ from tonoplast.data_generator.generate_all import generate_dataset
 from tonoplast.engine import domain_config
 from tonoplast.engine.harmonizer import build_ngram_inverted_index, register_duckdb_udfs
 from tonoplast.engine.plugins import PluginRegistry
-from tonoplast.ingestion.loader import _pii_scrub_config, scrub_pii_columns
+from tonoplast.engine.pii import _pii_scrub_config, scrub_pii_columns
 
 load_dotenv()
 GENESIS_HASH: str = "GENESIS_HASH_BLOCK_" + ("0" * 45)

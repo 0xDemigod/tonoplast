@@ -1,5 +1,11 @@
 """CSV and Excel ingestion, schema auto-mapping, and validation for Tonoplast Community."""
 
+from tonoplast.ingestion.doc_intake import (
+    DocumentExtractionResult,
+    ExtractedFieldProvenance,
+    ExtractedTableCandidate,
+    extract_any_document,
+)
 from tonoplast.ingestion.loader import (
     STOCK_BUCKET_MODES,
     TABLE_DESCRIPTIONS,
@@ -34,6 +40,9 @@ from tonoplast.ingestion.rule_packs import (
 )
 
 __all__ = [
+    "DocumentExtractionResult",
+    "ExtractedFieldProvenance",
+    "ExtractedTableCandidate",
     "STOCK_BUCKET_MODES",
     "TABLE_DESCRIPTIONS",
     "TABLE_SCHEMAS",
@@ -48,6 +57,7 @@ __all__ = [
     "build_mapping_profile",
     "export_all_templates_xlsx",
     "export_table_template",
+    "extract_any_document",
     "get_all_canonical_columns",
     "get_template_columns",
     "get_template_dataframe",

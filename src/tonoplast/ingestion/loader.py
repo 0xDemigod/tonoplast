@@ -23,6 +23,7 @@ import zipfile
 import pandas as pd
 
 from tonoplast.engine.harmonizer import parse_asn_date, parse_numeric_value
+from tonoplast.engine.pii import PII_HASH_PREFIX, _pii_scrub_config, scrub_pii_columns
 
 
 TABLE_SCHEMAS: Dict[str, Dict[str, Any]] = {
@@ -615,38 +616,7 @@ class IngestionReport:
         return len(self.missing_required) == 0 and self.rows_loaded > 0
 
 
-PII_HASH_PREFIX = "PII-"
-
-
-def scrub_pii_columns(df: pd.DataFrame, columns: List[str], salt: str) -> pd.DataFrame:
-    """Replace values in ``columns`` with a keyed, deterministic hash (``PII-<16 hex>``).
-
-    Same input + salt always gives the same token, so joins and duplicate checks still work.
-    Blank cells and already-hashed values are left as they are, so re-ingesting is idempotent.
-    """
-    if not salt:
-        raise ValueError("PII scrubbing needs a secret salt (TONOPLAST_PII_SALT).")
-    out = df.copy()
-    key = salt.encode("utf-8")
-
-    def _hash(v: Any) -> Any:
-        if v is None or pd.isna(v):
-            return v
-        text = str(v).strip()
-        if not text or text.startswith(PII_HASH_PREFIX):
-            return v
-        return PII_HASH_PREFIX + hmac.new(key, text.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
-
-    for col in columns:
-        if col in out.columns:
-            out[col] = out[col].map(_hash)
-    return out
-
-
-def _pii_scrub_config() -> Tuple[List[str], str]:
-    """Columns from ``TONOPLAST_PII_COLUMNS`` (comma-separated canonical names) and ``TONOPLAST_PII_SALT``."""
-    cols = [c.strip() for c in os.getenv("TONOPLAST_PII_COLUMNS", "").split(",") if c.strip()]
-    return cols, os.getenv("TONOPLAST_PII_SALT", "")
+# PII scrubbing helpers live in tonoplast.engine.pii and are re-exported at module top.
 
 
 def _normalize_header(col: str) -> str:
@@ -816,46 +786,46 @@ def _dedupe_pdf_headers(raw_header: List[str]) -> List[str]:
     return deduped
 
 
-def _load_pdf_tables(source: str | Path | bytes | BinaryIO) -> pd.DataFrame:
-    """Extract ruled/aligned tables from a text PDF (optional ``tonoplast[pdf]`` extra).
-
-    Deterministic: cells are copied verbatim as strings, nothing is computed or inferred.
-    The first row of each table is its header; repeated header rows on later pages are dropped.
-    ``df.attrs["source_pages"]`` holds the 1-based PDF page each row came from.
-    """
+def _load_pdf_tables(
+    source: str | Path | bytes | BinaryIO,
+    extraction_mode: str = "auto",
+    table_index: int | None = None,
+) -> pd.DataFrame:
+    """Extract tables from ruled/borderless PDFs, hybrid e-invoices, or scanned PDFs."""
     try:
-        import pdfplumber
+        import pdfplumber  # noqa: F401 - ensure missing tonoplast[pdf] fails consistently
     except ImportError as exc:
         raise ValueError("PDF import needs the optional extra: pip install 'tonoplast[pdf]'") from exc
 
-    if isinstance(source, bytes):
-        source = BytesIO(source)
-    elif hasattr(source, "seek"):
-        source.seek(0)
+    from tonoplast.ingestion.doc_intake import extract_any_document
 
-    frames: List[pd.DataFrame] = []
-    pages: List[int] = []
-    raw_header: List[str] | None = None
-    columns: List[str] = []
-    with pdfplumber.open(source) as pdf:
-        for page in pdf.pages:
-            for table in page.extract_tables():
-                rows = [[str(c or "").strip() for c in r] for r in table if any(str(c or "").strip() for c in r)]
-                if not rows:
-                    continue
-                if raw_header is None or len(rows[0]) != len(raw_header):
-                    raw_header, rows = rows[0], rows[1:]
-                    columns = _dedupe_pdf_headers(raw_header)
-                elif rows[0] == raw_header:
-                    rows = rows[1:]
-                if rows:
-                    frames.append(pd.DataFrame(rows, columns=columns, dtype=str))
-                    pages.extend([page.page_number] * len(rows))
-    if not frames:
-        raise ValueError("No tables found in PDF (scanned/image-only PDFs need OCR first).")
-    df = pd.concat(frames, ignore_index=True).replace("", pd.NA)
-    df.attrs["source_pages"] = pages
-    return df
+    res = extract_any_document(
+        source,
+        filename=(str(source) if isinstance(source, (str, Path)) else "upload.pdf"),
+        table_index=table_index,
+        extraction_mode=extraction_mode,
+    )
+    return res.primary_df
+
+
+def _load_spreadsheet_df(
+    source: str | Path | bytes | BinaryIO,
+    filename: str | None = None,
+    sheet_name: str | int = 0,
+) -> pd.DataFrame:
+    """Load a CSV or Excel (.xlsx/.xlsm) spreadsheet preserving string ERP IDs."""
+    name = filename or (str(source) if isinstance(source, (str, Path)) else "upload.csv")
+    _raise_if_legacy_xls(name)
+    if _is_excel_filename(name):
+        _validate_excel_zip_safety(source)
+        if isinstance(source, bytes):
+            df = pd.read_excel(BytesIO(source), sheet_name=sheet_name, engine="openpyxl", dtype=str)
+        else:
+            if hasattr(source, "seek"):
+                source.seek(0)
+            df = pd.read_excel(source, sheet_name=sheet_name, engine="openpyxl", dtype=str)
+        return _promote_excel_header_if_banner(df)
+    return _read_csv_with_fallback(source)
 
 
 def _promote_excel_header_if_banner(df: pd.DataFrame) -> pd.DataFrame:
@@ -909,22 +879,26 @@ def load_tabular_file(
     source: str | Path | bytes | BinaryIO,
     filename: str | None = None,
     sheet_name: str | int = 0,
+    extraction_mode: str = "auto",
+    table_index: int | None = None,
 ) -> pd.DataFrame:
-    """Loads a CSV, Excel (.xlsx/.xlsm), or text PDF table into a DataFrame preserving string ERP IDs."""
+    """Loads CSV, Excel (.xlsx/.xlsm), PDF (ruled/borderless/XML/scanned), XML, or images into a DataFrame."""
+    from tonoplast.ingestion.doc_intake import extract_any_document
+    from tonoplast.ingestion.ocr_intake import is_image_filename
+
     name = filename or (str(source) if isinstance(source, (str, Path)) else "upload.csv")
     _raise_if_legacy_xls(name)
     if name.lower().endswith(".pdf"):
-        return _load_pdf_tables(source)
-    if _is_excel_filename(name):
-        _validate_excel_zip_safety(source)
-        if isinstance(source, bytes):
-            df = pd.read_excel(BytesIO(source), sheet_name=sheet_name, engine="openpyxl", dtype=str)
-        else:
-            if hasattr(source, "seek"):
-                source.seek(0)
-            df = pd.read_excel(source, sheet_name=sheet_name, engine="openpyxl", dtype=str)
-        return _promote_excel_header_if_banner(df)
-    return _read_csv_with_fallback(source)
+        return _load_pdf_tables(source, extraction_mode=extraction_mode, table_index=table_index)
+    if name.lower().endswith(".xml") or is_image_filename(name):
+        return extract_any_document(
+            source,
+            filename=name,
+            sheet_name=sheet_name,
+            extraction_mode=extraction_mode,
+            table_index=table_index,
+        ).primary_df
+    return _load_spreadsheet_df(source, filename=name, sheet_name=sheet_name)
 
 
 def get_all_canonical_columns(table_name: str) -> List[str]:
@@ -1481,6 +1455,19 @@ def validate_and_prepare_table(
 
     schema = TABLE_SCHEMAS[table_key]
     non_empty_raw = raw_df.dropna(how="all")
+    intake_meta = raw_df.attrs.get("intake_meta") if hasattr(raw_df, "attrs") else None
+    promo_warnings: List[str] = []
+    if isinstance(intake_meta, dict) and intake_meta.get("extraction_method") != "csv_xlsx":
+        from tonoplast.ingestion.doc_intake import promote_header_metadata_to_df
+
+        header_fields = intake_meta.get("header_fields") or {}
+        if header_fields or table_key == "SUPPLIER_INVOICES":
+            non_empty_raw, promo_warnings = promote_header_metadata_to_df(
+                non_empty_raw,
+                table_key,
+                header_fields,
+                explicit_mapping=explicit_mapping,
+            )
     rename_map, mapping_warnings = _resolve_column_mapping(
         non_empty_raw,
         table_key,
@@ -1488,7 +1475,8 @@ def validate_and_prepare_table(
     )
     df = _apply_column_mapping(non_empty_raw, rename_map)
     missing = [col for col in schema["required"] if col not in df.columns]
-    warnings: List[str] = list(mapping_warnings)
+    meta_warnings = list(intake_meta.get("warnings") or []) if isinstance(intake_meta, dict) else []
+    warnings: List[str] = list(meta_warnings) + list(promo_warnings) + list(mapping_warnings)
 
     if missing:
         return IngestionReport(
