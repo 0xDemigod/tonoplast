@@ -68,8 +68,30 @@ export interface TableSchemaMeta {
   all_columns: string[];
 }
 
+export interface ExtractedHeaderField {
+  field_name: string;
+  value: string;
+  source_label: string;
+  page: number;
+  confidence: number;
+  method: string;
+  raw_snippet: string;
+}
+
+export interface ExtractedCandidateTableMeta {
+  table_index: number;
+  pages: number[];
+  score: number;
+  row_count: number;
+  columns: string[];
+  extraction_method: string;
+  header_confidence: number;
+}
+
 export interface PreviewIngestResponse {
   table_name: string;
+  suggested_table?: string;
+  table_scores?: Record<string, number>;
   filename: string;
   sheet_names: string[];
   selected_sheet: string | null;
@@ -86,6 +108,13 @@ export interface PreviewIngestResponse {
   warnings: string[];
   stock_bucket_mode: string;
   date_format: string;
+  extraction_method?: string;
+  media_kind?: string;
+  overall_confidence?: number;
+  candidate_tables?: ExtractedCandidateTableMeta[];
+  selected_table_index?: number;
+  header_fields?: Record<string, ExtractedHeaderField>;
+  xml_visual_discrepancies?: string[];
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -174,6 +203,11 @@ export const api = {
   clearWorkspace: () => requestJson<{ status: string }>('/api/v1/workspace/clear', { method: 'POST' }),
   checkDesktopUpdate: () => requestJson<DesktopUpdateCheckDto>('/api/v1/desktop/update-check'),
   applyDesktopUpdate: () => requestJson<DesktopUpdateApplyDto>('/api/v1/desktop/update-apply', { method: 'POST' }),
+  autoPreviewIngest: (formData: FormData) =>
+    requestJson<PreviewIngestResponse>('/api/v1/ingest/auto/preview', {
+      method: 'POST',
+      body: formData,
+    }),
   previewIngest: (tableName: string, formData: FormData) =>
     requestJson<PreviewIngestResponse>(`/api/v1/ingest/${encodeURIComponent(tableName)}/preview`, {
       method: 'POST',

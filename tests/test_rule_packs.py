@@ -88,11 +88,14 @@ def test_bundled_community_rule_packs_and_meipass_resolution(tmp_path, monkeypat
         "sap-mb52-me2n",
         "tallyprime-zoho-inventory",
         "erp-and-marketplaces",
+        "documents-invoices-eu-in",
         "community-uom-synonyms",
         "community-reason-codes",
     ]
     assert UOM_SYNONYM_MAP["NO"] == "EA"
+    assert UOM_SYNONYM_MAP["STK"] == "EA"
     assert "CRITICAL_SHORT_SHIPMENT_EXPOSED" in REASON_CODE_TAXONOMY
+    assert "LOW_OCR_CONFIDENCE" in REASON_CODE_TAXONOMY
 
     bundle_rules = tmp_path / "tonoplast" / "rules"
     bundle_rules.mkdir(parents=True)

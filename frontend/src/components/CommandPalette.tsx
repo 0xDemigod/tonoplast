@@ -87,8 +87,8 @@ export function CommandPalette({
       {
         id: 'v-import',
         group: 'Workbenches',
-        label: 'CSV / XLSX / PDF Import & Column Mapper',
-        hint: 'Ingest ERP files & map headers to canonical DuckDB schema',
+        label: 'CSV / XLSX / PDF / Photo Import & Mapper',
+        hint: 'Drop spreadsheets, borderless PDFs, e-invoices, or quote photos',
         kind: 'view',
         run: () => onSelectView('import'),
       },

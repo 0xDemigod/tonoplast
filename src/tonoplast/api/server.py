@@ -52,6 +52,7 @@ from tonoplast.ingestion import (
     TEMPLATE_TABLE_ORDER,
     export_all_templates_xlsx,
     export_table_template,
+    extract_any_document,
     get_all_canonical_columns,
     list_excel_sheets,
     load_tabular_file,
@@ -780,54 +781,91 @@ def create_app(
             "parsed_eta_date": str(parsed_dt) if parsed_dt else None,
         }
 
-    @v1.post("/ingest/{table_name}/preview", tags=["Ingestion"])
-    async def preview_ingest_file(
-        table_name: str,
-        file: UploadFile = File(...),
-        explicit_mapping: Optional[str] = Form(None),
-        stock_bucket_mode: Optional[str] = Form(None),
-        date_format: Optional[str] = Form(None),
-        sheet_name: Optional[str] = Form(None),
-    ) -> Dict[str, Any]:
-        table_key = table_name.upper()
-        if table_key not in TABLE_SCHEMAS:
-            raise HTTPException(status_code=400, detail=f"Unsupported target table '{table_name}'")
+    def _parse_header_overrides(raw_overrides: Optional[str]) -> Optional[Dict[str, str]]:
+        if raw_overrides is None or not str(raw_overrides).strip():
+            return None
+        try:
+            parsed = json.loads(str(raw_overrides))
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid header_overrides JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise HTTPException(status_code=400, detail="header_overrides must be a JSON object.")
+        return {str(k): ("" if v is None else str(v)) for k, v in parsed.items()}
 
+    def _parse_ingest_options(
+        table_key: Optional[str],
+        raw_mapping: Optional[str],
+        raw_bucket_mode: Optional[str],
+        raw_date_fmt: Optional[str],
+        raw_header_overrides: Optional[str],
+    ) -> tuple[Optional[Dict[str, str]], str, str, Optional[Dict[str, str]]]:
         parsed_mapping: Optional[Dict[str, str]] = None
         resolved_bucket_mode = "gross_physical"
         resolved_date_fmt = "DD/MM/YYYY"
 
-        if explicit_mapping is not None and str(explicit_mapping).strip():
+        if raw_mapping is not None and str(raw_mapping).strip():
             try:
-                profile = parse_mapping_profile(str(explicit_mapping), target_table=table_key)
+                profile = parse_mapping_profile(str(raw_mapping), target_table=table_key)
             except (json.JSONDecodeError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"Invalid explicit_mapping: {exc}") from exc
             parsed_mapping = profile["explicit_mapping"]
             resolved_bucket_mode = profile.get("stock_bucket_mode", resolved_bucket_mode)
             resolved_date_fmt = profile.get("date_format", resolved_date_fmt)
 
-        if stock_bucket_mode is not None and str(stock_bucket_mode).strip():
+        if raw_bucket_mode is not None and str(raw_bucket_mode).strip():
             try:
-                resolved_bucket_mode = normalize_stock_bucket_mode(stock_bucket_mode)
+                resolved_bucket_mode = normalize_stock_bucket_mode(raw_bucket_mode)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        if date_format is not None and str(date_format).strip():
-            resolved_date_fmt = str(date_format).strip()
+        if raw_date_fmt is not None and str(raw_date_fmt).strip():
+            resolved_date_fmt = str(raw_date_fmt).strip()
 
-        content = await _read_bounded_upload(file, max_upload_bytes, resolved_upload_mb)
+        parsed_headers = _parse_header_overrides(raw_header_overrides)
+        return parsed_mapping, resolved_bucket_mode, resolved_date_fmt, parsed_headers
+
+    def _run_document_preview(
+        content: bytes,
+        filename: Optional[str],
+        target_table: Optional[str],
+        sheet_name: Optional[str],
+        explicit_mapping: Optional[str],
+        stock_bucket_mode: Optional[str],
+        date_format: Optional[str],
+        table_index: Optional[int],
+        extraction_mode: Optional[str],
+        header_overrides: Optional[str],
+    ) -> Dict[str, Any]:
+        parsed_mapping, resolved_bucket_mode, resolved_date_fmt, parsed_headers = _parse_ingest_options(
+            target_table,
+            explicit_mapping,
+            stock_bucket_mode,
+            date_format,
+            header_overrides,
+        )
+        mode = (extraction_mode or "auto").strip().lower()
         try:
-            sheets = list_excel_sheets(content, filename=file.filename)
+            sheets = list_excel_sheets(content, filename=filename)
             selected_sheet: str | int = (
                 str(sheet_name).strip()
                 if sheet_name and str(sheet_name).strip()
-                else _pick_default_sheet(sheets, table_key)
+                else _pick_default_sheet(sheets, target_table or "")
             )
-            raw_df = load_tabular_file(content, filename=file.filename, sheet_name=selected_sheet)
-            suggested = suggest_column_mapping(raw_df, table_key, explicit_mapping=parsed_mapping)
+            extracted = extract_any_document(
+                content,
+                filename=filename,
+                sheet_name=selected_sheet,
+                target_table=target_table,
+                table_index=table_index,
+                extraction_mode=mode,
+                header_overrides=parsed_headers,
+            )
+            resolved_table = target_table or extracted.suggested_table
+            raw_df = extracted.primary_df
+            suggested = suggest_column_mapping(raw_df, resolved_table, explicit_mapping=parsed_mapping)
             report = validate_and_prepare_table(
                 raw_df,
-                target_table=table_key,
+                target_table=resolved_table,
                 explicit_mapping=parsed_mapping,
                 stock_bucket_mode=resolved_bucket_mode,
                 date_format=resolved_date_fmt,
@@ -837,14 +875,17 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"Failed parsing uploaded file: {exc}") from exc
 
-        spec = TABLE_SCHEMAS[table_key]
-        all_canon = get_all_canonical_columns(table_key)
+        spec = TABLE_SCHEMAS[resolved_table]
+        all_canon = get_all_canonical_columns(resolved_table)
         required_cols = list(spec["required"])
         optional_cols = [col for col in all_canon if col not in required_cols]
+        chosen_idx = 0 if table_index is None else max(0, min(int(table_index), max(0, len(extracted.candidate_tables) - 1)))
 
         return {
-            "table_name": table_key,
-            "filename": file.filename,
+            "table_name": resolved_table,
+            "suggested_table": extracted.suggested_table,
+            "table_scores": extracted.table_scores,
+            "filename": filename,
             "sheet_names": sheets,
             "selected_sheet": selected_sheet if isinstance(selected_sheet, str) else None,
             "row_count": len(raw_df),
@@ -860,7 +901,69 @@ def create_app(
             "warnings": report.warnings,
             "stock_bucket_mode": resolved_bucket_mode,
             "date_format": resolved_date_fmt,
+            "extraction_method": extracted.extraction_method,
+            "media_kind": extracted.media_kind,
+            "overall_confidence": extracted.overall_confidence,
+            "candidate_tables": [c.summary_dict() for c in extracted.candidate_tables],
+            "selected_table_index": chosen_idx,
+            "header_fields": {k: v.to_dict() for k, v in extracted.header_fields.items()},
+            "xml_visual_discrepancies": extracted.xml_visual_discrepancies,
         }
+
+    @v1.post("/ingest/auto/preview", tags=["Ingestion"])
+    async def preview_auto_ingest_file(
+        file: UploadFile = File(...),
+        explicit_mapping: Optional[str] = Form(None),
+        stock_bucket_mode: Optional[str] = Form(None),
+        date_format: Optional[str] = Form(None),
+        sheet_name: Optional[str] = Form(None),
+        table_index: Optional[int] = Form(None),
+        extraction_mode: Optional[str] = Form(None),
+        header_overrides: Optional[str] = Form(None),
+    ) -> Dict[str, Any]:
+        content = await _read_bounded_upload(file, max_upload_bytes, resolved_upload_mb)
+        return _run_document_preview(
+            content=content,
+            filename=file.filename,
+            target_table=None,
+            sheet_name=sheet_name,
+            explicit_mapping=explicit_mapping,
+            stock_bucket_mode=stock_bucket_mode,
+            date_format=date_format,
+            table_index=table_index,
+            extraction_mode=extraction_mode,
+            header_overrides=header_overrides,
+        )
+
+    @v1.post("/ingest/{table_name}/preview", tags=["Ingestion"])
+    async def preview_ingest_file(
+        table_name: str,
+        file: UploadFile = File(...),
+        explicit_mapping: Optional[str] = Form(None),
+        stock_bucket_mode: Optional[str] = Form(None),
+        date_format: Optional[str] = Form(None),
+        sheet_name: Optional[str] = Form(None),
+        table_index: Optional[int] = Form(None),
+        extraction_mode: Optional[str] = Form(None),
+        header_overrides: Optional[str] = Form(None),
+    ) -> Dict[str, Any]:
+        table_key = table_name.upper()
+        if table_key != "AUTO" and table_key not in TABLE_SCHEMAS:
+            raise HTTPException(status_code=400, detail=f"Unsupported target table '{table_name}'")
+
+        content = await _read_bounded_upload(file, max_upload_bytes, resolved_upload_mb)
+        return _run_document_preview(
+            content=content,
+            filename=file.filename,
+            target_table=None if table_key == "AUTO" else table_key,
+            sheet_name=sheet_name,
+            explicit_mapping=explicit_mapping,
+            stock_bucket_mode=stock_bucket_mode,
+            date_format=date_format,
+            table_index=table_index,
+            extraction_mode=extraction_mode,
+            header_overrides=header_overrides,
+        )
 
     @v1.post("/ingest/{table_name}", tags=["Ingestion"])
     async def ingest_file(
@@ -883,6 +986,18 @@ def create_app(
             None,
             description="Optional Excel worksheet name (defaults to first sheet).",
         ),
+        table_index: Optional[int] = Form(
+            None,
+            description="Optional candidate table index for multi-table PDFs/images.",
+        ),
+        extraction_mode: Optional[str] = Form(
+            None,
+            description="Optional document extraction mode: 'auto', 'layout', 'xml', or 'ocr'.",
+        ),
+        header_overrides: Optional[str] = Form(
+            None,
+            description="Optional JSON object overriding document-level extracted header metadata.",
+        ),
         _: None = Depends(require_write_access),
     ) -> Dict[str, Any]:
         raw_mapping = explicit_mapping if explicit_mapping is not None else request.query_params.get("explicit_mapping")
@@ -891,32 +1006,26 @@ def create_app(
         )
         raw_date_fmt = date_format if date_format is not None else request.query_params.get("date_format")
         raw_sheet = sheet_name if sheet_name is not None else request.query_params.get("sheet_name")
-
-        parsed_mapping: Optional[Dict[str, str]] = None
-        resolved_bucket_mode = "gross_physical"
-        resolved_date_fmt = "DD/MM/YYYY"
+        raw_mode = extraction_mode if extraction_mode is not None else request.query_params.get("extraction_mode")
+        raw_hdr_ov = header_overrides if header_overrides is not None else request.query_params.get("header_overrides")
+        raw_tbl_idx = table_index
+        if raw_tbl_idx is None and request.query_params.get("table_index") is not None:
+            try:
+                raw_tbl_idx = int(request.query_params["table_index"])
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="table_index must be an integer.") from exc
 
         table_key = table_name.upper()
         if table_key not in TABLE_SCHEMAS:
             raise HTTPException(status_code=400, detail=f"Unsupported target table '{table_name}'")
 
-        if raw_mapping is not None and str(raw_mapping).strip():
-            try:
-                profile = parse_mapping_profile(str(raw_mapping), target_table=table_key)
-            except (json.JSONDecodeError, ValueError) as exc:
-                raise HTTPException(status_code=400, detail=f"Invalid explicit_mapping: {exc}") from exc
-            parsed_mapping = profile["explicit_mapping"]
-            resolved_bucket_mode = profile.get("stock_bucket_mode", resolved_bucket_mode)
-            resolved_date_fmt = profile.get("date_format", resolved_date_fmt)
-
-        if raw_bucket_mode is not None and str(raw_bucket_mode).strip():
-            try:
-                resolved_bucket_mode = normalize_stock_bucket_mode(raw_bucket_mode)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        if raw_date_fmt is not None and str(raw_date_fmt).strip():
-            resolved_date_fmt = str(raw_date_fmt).strip()
+        parsed_mapping, resolved_bucket_mode, resolved_date_fmt, parsed_headers = _parse_ingest_options(
+            table_key,
+            raw_mapping,
+            raw_bucket_mode,
+            raw_date_fmt,
+            raw_hdr_ov,
+        )
 
         content = await _read_bounded_upload(file, max_upload_bytes, resolved_upload_mb)
         try:
@@ -925,7 +1034,16 @@ def create_app(
             else:
                 sheets = list_excel_sheets(content, filename=file.filename)
                 sheet_arg = _pick_default_sheet(sheets, table_key)
-            raw_df = load_tabular_file(content, filename=file.filename, sheet_name=sheet_arg)
+            extracted = extract_any_document(
+                content,
+                filename=file.filename,
+                sheet_name=sheet_arg,
+                target_table=table_key,
+                table_index=raw_tbl_idx,
+                extraction_mode=raw_mode or "auto",
+                header_overrides=parsed_headers,
+            )
+            raw_df = extracted.primary_df
             report = validate_and_prepare_table(
                 raw_df,
                 target_table=table_key,
@@ -965,6 +1083,9 @@ def create_app(
             "mapped_columns": report.mapped_columns,
             "stock_bucket_mode": resolved_bucket_mode,
             "warnings": report.warnings,
+            "extraction_method": extracted.extraction_method,
+            "overall_confidence": extracted.overall_confidence,
+            "header_fields": {k: v.to_dict() for k, v in extracted.header_fields.items()},
             "state_version": c.state_version,
         }
 

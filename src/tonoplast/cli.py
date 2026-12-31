@@ -16,13 +16,27 @@ import uvicorn
 
 from tonoplast.engine import TonoplastClient, get_shared_client
 from tonoplast.engine.domain_config import WorkspaceConfig, parse_bool_env
+from tonoplast.ingestion.doc_intake import extract_any_document
 from tonoplast.ingestion.loader import (
     TABLE_SCHEMAS,
     load_tabular_file,
     validate_and_prepare_table,
 )
 
-SUPPORTED_TABULAR_SUFFIXES = (".csv", ".xlsx", ".xlsm")
+SUPPORTED_TABULAR_SUFFIXES = (
+    ".csv",
+    ".xlsx",
+    ".xlsm",
+    ".pdf",
+    ".xml",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".tiff",
+    ".tif",
+    ".bmp",
+)
 
 
 class _ThreadedUvicornServer(uvicorn.Server):
@@ -94,20 +108,26 @@ def _infer_table_from_filename(file_path: Path) -> str | None:
     return None
 
 
-def _collect_validation_targets(target: Path, table: str | None) -> List[tuple[Path, str]]:
+def _collect_validation_targets(target: Path, table: str | None) -> List[tuple[Path, str | None]]:
     if target.is_file():
         resolved_table = table.upper() if table else _infer_table_from_filename(target)
-        if not resolved_table or resolved_table not in TABLE_SCHEMAS:
+        is_doc_file = target.suffix.lower() in {".pdf", ".xml", ".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif", ".bmp"}
+        if not resolved_table and not is_doc_file:
             supported = ", ".join(sorted(TABLE_SCHEMAS.keys()))
             raise ValueError(
                 f"Cannot infer target table from '{target.name}'. Pass --table with one of: {supported}"
+            )
+        if resolved_table and resolved_table not in TABLE_SCHEMAS:
+            supported = ", ".join(sorted(TABLE_SCHEMAS.keys()))
+            raise ValueError(
+                f"Unsupported target table '{resolved_table}'. Expected one of: {supported}"
             )
         return [(target, resolved_table)]
 
     if not target.is_dir():
         raise FileNotFoundError(f"Path not found: {target}")
 
-    pairs: List[tuple[Path, str]] = []
+    pairs: List[tuple[Path, str | None]] = []
     for entry in sorted(target.iterdir()):
         if not entry.is_file() or entry.suffix.lower() not in SUPPORTED_TABULAR_SUFFIXES:
             continue
@@ -120,8 +140,13 @@ def _collect_validation_targets(target: Path, table: str | None) -> List[tuple[P
     return pairs
 
 
-def run_validate(target_path: str, table: str | None = None, as_json: bool = False) -> int:
-    """Validate one spreadsheet file or a directory of canonical table files."""
+def run_validate(
+    target_path: str,
+    table: str | None = None,
+    as_json: bool = False,
+    extraction_mode: str = "auto",
+) -> int:
+    """Validate one document/spreadsheet file or a directory of canonical table files."""
     target = Path(target_path)
     try:
         targets = _collect_validation_targets(target, table=table)
@@ -140,8 +165,14 @@ def run_validate(target_path: str, table: str | None = None, as_json: bool = Fal
     has_failure = False
     for file_path, table_name in targets:
         try:
-            raw_df = load_tabular_file(file_path)
-            report = validate_and_prepare_table(raw_df, table_name)
+            extracted = extract_any_document(
+                file_path,
+                filename=file_path.name,
+                target_table=table_name,
+                extraction_mode=extraction_mode,
+            )
+            resolved_table = table_name or extracted.suggested_table
+            report = validate_and_prepare_table(extracted.primary_df, resolved_table)
             entry_ok = not report.missing_required
             if not entry_ok:
                 has_failure = True
@@ -151,6 +182,9 @@ def run_validate(target_path: str, table: str | None = None, as_json: bool = Fal
                     "table": report.table_name,
                     "ok": entry_ok,
                     "rows_loaded": report.rows_loaded,
+                    "extraction_method": extracted.extraction_method,
+                    "confidence": extracted.overall_confidence,
+                    "header_fields": {k: v.value for k, v in extracted.header_fields.items()},
                     "mapped_columns": report.mapped_columns,
                     "missing_required": report.missing_required,
                     "warnings": report.warnings,
@@ -161,9 +195,12 @@ def run_validate(target_path: str, table: str | None = None, as_json: bool = Fal
             results.append(
                 {
                     "file": str(file_path),
-                    "table": table_name,
+                    "table": table_name or "UNKNOWN",
                     "ok": False,
                     "rows_loaded": 0,
+                    "extraction_method": "error",
+                    "confidence": 0.0,
+                    "header_fields": {},
                     "mapped_columns": {},
                     "missing_required": [],
                     "warnings": [str(exc)],
@@ -175,7 +212,10 @@ def run_validate(target_path: str, table: str | None = None, as_json: bool = Fal
     else:
         for item in results:
             status = "PASS" if item["ok"] else "FAIL"
-            print(f"[{status}] {item['file']} -> {item['table']} ({item['rows_loaded']} row(s))")
+            print(
+                f"[{status}] {item['file']} -> {item['table']} ({item['rows_loaded']} row(s), "
+                f"via {item['extraction_method']}, conf={item['confidence']:.0%})"
+            )
             if item["mapped_columns"]:
                 print(f"  Mapped: {item['mapped_columns']}")
             if item["missing_required"]:
@@ -314,14 +354,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     val_p = subparsers.add_parser(
         "validate",
-        help="Validate CSV/XLSX files against Tonoplast canonical schemas.",
+        help="Validate CSV/XLSX/PDF/XML/image files against Tonoplast canonical schemas.",
     )
-    val_p.add_argument("path", help="Spreadsheet file (.csv/.xlsx) or directory of canonical table files.")
+    val_p.add_argument("path", help="Document/spreadsheet file or directory of canonical table files.")
     val_p.add_argument(
         "--table",
         choices=sorted(TABLE_SCHEMAS.keys()),
         default=None,
-        help="Target canonical table name (required if file stem does not match a table name).",
+        help="Target canonical table name (auto-detected for PDFs/XML/images if omitted).",
+    )
+    val_p.add_argument(
+        "--extraction-mode",
+        choices=("auto", "layout", "xml", "ocr"),
+        default="auto",
+        help="Document extraction strategy for PDFs/images (default: auto).",
     )
     val_p.add_argument("--json", action="store_true", help="Emit structured JSON validation output.")
 
@@ -401,7 +447,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     if args.command == "validate":
-        return run_validate(args.path, table=args.table, as_json=args.json)
+        return run_validate(
+            args.path,
+            table=args.table,
+            as_json=args.json,
+            extraction_mode=args.extraction_mode,
+        )
 
     if args.command == "audit":
         return run_audit(

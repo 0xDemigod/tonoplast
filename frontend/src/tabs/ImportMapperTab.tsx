@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Download, FileSpreadsheet, Upload } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Sparkles, Upload } from 'lucide-react';
 import { api, type PreviewIngestResponse, type TableSchemaMeta } from '../lib/api';
 import { CANONICAL_TABLE_META, getTableLabel } from '../lib/tableMeta';
 
 const UNMAPPED = '__UNMAPPED__';
+const DOC_FILE_ACCEPT = '.csv,.xlsx,.xlsm,.pdf,.png,.jpg,.jpeg,.webp,.tiff,.tif,.bmp,.xml';
+const HEADER_FIELD_DEFS: Array<{ key: string; label: string; placeholder: string }> = [
+  { key: 'invoice_number', label: 'Invoice #', placeholder: 'e.g. INV-2026-001' },
+  { key: 'po_number_ref', label: 'PO Ref', placeholder: 'Blank -> UNMATCHED_PO' },
+  { key: 'invoice_date', label: 'Document Date', placeholder: 'YYYY-MM-DD' },
+  { key: 'supplier_id', label: 'Supplier', placeholder: 'Vendor name / ID' },
+];
+type ExtractionMode = 'auto' | 'layout' | 'xml' | 'ocr';
 
 interface ImportMapperTabProps {
   onRefresh: () => Promise<void>;
@@ -15,10 +23,14 @@ interface ImportMapperTabProps {
 export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision, tableRowCounts }: ImportMapperTabProps) {
   const [tables, setTables] = useState<TableSchemaMeta[]>([]);
   const [selectedTable, setSelectedTable] = useState(initialTable || 'PURCHASE_ORDER_LINES');
+  const [autoDetect, setAutoDetect] = useState(!initialTable);
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [requiredOnly, setRequiredOnly] = useState(false);
   const [selectedSheet, setSelectedSheet] = useState<string>('');
+  const [extractionMode, setExtractionMode] = useState<ExtractionMode>('auto');
+  const [selectedTableIndex, setSelectedTableIndex] = useState<number | null>(null);
+  const [headerOverrides, setHeaderOverrides] = useState<Record<string, string>>({});
   const [bucketMode, setBucketMode] = useState<'gross_physical' | 'unrestricted_only'>('gross_physical');
   const [dateFormat, setDateFormat] = useState<'DD/MM/YYYY' | 'MM/DD/YYYY'>('DD/MM/YYYY');
   const [preview, setPreview] = useState<PreviewIngestResponse | null>(null);
@@ -43,18 +55,32 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
   useEffect(() => {
     if (initialTable && initialTable !== selectedTable) {
       setSelectedTable(initialTable);
+      setAutoDetect(false);
       setSelectedSheet('');
-      if (file) void runPreview(file, initialTable);
+      if (file) void runPreview(file, initialTable, { auto: false });
     }
   }, [initialTable, initialTableRevision]);
 
   const runPreview = async (
     targetFile: File,
     table: string,
-    opts?: { sheet?: string; mappingJson?: string; bucket?: string; dateFmt?: string },
+    opts?: {
+      sheet?: string;
+      mappingJson?: string;
+      bucket?: string;
+      dateFmt?: string;
+      auto?: boolean;
+      mode?: ExtractionMode;
+      tableIdx?: number | null;
+      hdrOverrides?: Record<string, string>;
+    },
   ) => {
     setBusy(true);
     setNotice(null);
+    const useAuto = opts?.auto !== undefined ? opts.auto : autoDetect;
+    const activeMode = opts?.mode ?? extractionMode;
+    const activeIdx = opts?.tableIdx !== undefined ? opts.tableIdx : selectedTableIndex;
+    const activeOverrides = opts?.hdrOverrides !== undefined ? opts.hdrOverrides : headerOverrides;
     try {
       const fd = new FormData();
       fd.append('file', targetFile);
@@ -62,10 +88,23 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
       if (opts?.mappingJson) fd.append('explicit_mapping', opts.mappingJson);
       fd.append('stock_bucket_mode', opts?.bucket || bucketMode);
       fd.append('date_format', opts?.dateFmt || dateFormat);
+      fd.append('extraction_mode', activeMode);
+      if (activeIdx !== null && activeIdx !== undefined) {
+        fd.append('table_index', String(activeIdx));
+      }
+      if (Object.keys(activeOverrides).length > 0) {
+        fd.append('header_overrides', JSON.stringify(activeOverrides));
+      }
 
-      const res = await api.previewIngest(table, fd);
+      const res = useAuto ? await api.autoPreviewIngest(fd) : await api.previewIngest(table, fd);
       setPreview(res);
+      if (res.table_name && res.table_name !== selectedTable) {
+        setSelectedTable(res.table_name);
+      }
       if (res.selected_sheet) setSelectedSheet(res.selected_sheet);
+      if (res.selected_table_index !== undefined && res.selected_table_index !== null) {
+        setSelectedTableIndex(res.selected_table_index);
+      }
       if (opts?.mappingJson) {
         if (res.stock_bucket_mode === 'gross_physical' || res.stock_bucket_mode === 'unrestricted_only') {
           setBucketMode(res.stock_bucket_mode);
@@ -106,10 +145,54 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
       .map(([src, targets]) => `Source column '${src}' is mapped multiple times (${targets.join(', ')}).`);
   }, [mapping]);
 
+  const getPromotedHint = (canon: string): string | null => {
+    if (!preview) return null;
+    const keyMapByTable: Record<string, Record<string, string>> = {
+      SUPPLIER_INVOICES: {
+        invoice_number: 'invoice_number',
+        invoice_date: 'invoice_date',
+        po_number_ref: 'po_number_ref',
+        grn_number_ref: 'asn_number',
+        supplier_id: 'supplier_id',
+      },
+      ASN_LINES_RAW: {
+        asn_number: 'asn_number',
+        po_number_ref: 'po_number_ref',
+        supplier_id: 'supplier_id',
+        raw_shipment_date: 'invoice_date',
+      },
+      PURCHASE_ORDER_LINES: {
+        po_number: 'po_number_ref',
+        supplier_id: 'supplier_id',
+        order_date: 'invoice_date',
+      },
+    };
+    const headerKey = keyMapByTable[selectedTable]?.[canon];
+    if (headerKey) {
+      const ov = headerOverrides[headerKey];
+      const extracted = preview.header_fields?.[headerKey];
+      const effectiveVal = ov !== undefined ? ov : extracted?.value;
+      if (effectiveVal && effectiveVal.trim()) {
+        const pgLabel = extracted ? `p.${extracted.page}` : 'header override';
+        return `${effectiveVal.trim()} (${pgLabel})`;
+      }
+    }
+    const isDocMedia = Boolean(preview.media_kind && preview.media_kind !== 'tabular');
+    if (selectedTable === 'SUPPLIER_INVOICES' && isDocMedia && !preview.missing_required.includes(canon)) {
+      if (canon === 'po_number_ref') return 'Blank -> UNMATCHED_PO (no PO on bill)';
+      if (canon === 'raw_supplier_sku') return 'Promoted from description column';
+      if (canon === 'billed_unit_price') return 'Derived from line amount / qty';
+    }
+    return null;
+  };
+
   const missingRequired = useMemo(() => {
     if (!preview) return [];
-    return preview.required_columns.filter((req) => !mapping[req] || mapping[req] === UNMAPPED);
-  }, [preview, mapping]);
+    return preview.required_columns.filter((req) => {
+      if (mapping[req] && mapping[req] !== UNMAPPED) return false;
+      return getPromotedHint(req) === null;
+    });
+  }, [preview, mapping, selectedTable, headerOverrides]);
 
   const buildExplicitMappingJson = () => {
     if (!preview) return '{}';
@@ -144,6 +227,13 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
       fd.append('explicit_mapping', buildExplicitMappingJson());
       fd.append('stock_bucket_mode', bucketMode);
       fd.append('date_format', dateFormat);
+      fd.append('extraction_mode', extractionMode);
+      if (selectedTableIndex !== null) {
+        fd.append('table_index', String(selectedTableIndex));
+      }
+      if (Object.keys(headerOverrides).length > 0) {
+        fd.append('header_overrides', JSON.stringify(headerOverrides));
+      }
       const res = await api.commitIngest(selectedTable, fd);
       await onRefresh();
       setNotice({
@@ -243,10 +333,11 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
                         type="button"
                         onClick={() => {
                           setSelectedTable(t.table_name);
+                          setAutoDetect(false);
                           setSelectedSheet('');
                           setProfileJson('');
                           setProfileName('');
-                          if (file) void runPreview(file, t.table_name);
+                          if (file) void runPreview(file, t.table_name, { auto: false });
                         }}
                         className={`w-full px-3 py-2 text-left transition-colors ${
                           active ? 'bg-sage-soft border-l-2 border-l-forest' : 'hover:bg-surface'
@@ -286,22 +377,49 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 items-end">
-              <label className="block space-y-1 text-[11px]">
-                <span className="font-semibold text-moss uppercase">Source File (CSV / XLSX / PDF)</span>
+              <div className="block space-y-1 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-moss uppercase">
+                    Source File (CSV / XLSX / PDF / Image / XML)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextAuto = !autoDetect;
+                      setAutoDetect(nextAuto);
+                      if (file) void runPreview(file, selectedTable, { auto: nextAuto });
+                    }}
+                    className={`px-1.5 py-0.5 rounded-xs border text-[10px] font-semibold inline-flex items-center gap-1 ${
+                      autoDetect
+                        ? 'border-forest bg-sage-soft text-canopy'
+                        : 'border-border bg-surface text-moss hover:text-ink'
+                    }`}
+                    title="Auto-classify uploaded documents (invoices, POs, ASNs) using /api/v1/ingest/auto/preview"
+                  >
+                    <Sparkles className="h-2.5 w-2.5" />
+                    {autoDetect ? 'Auto-Detect: ON' : 'Auto-Detect: OFF'}
+                  </button>
+                </div>
                 <input
                   type="file"
-                  accept=".csv,.xlsx,.xlsm,.pdf"
+                  accept={DOC_FILE_ACCEPT}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     e.target.value = '';
                     if (!f) return;
                     setFile(f);
                     setSelectedSheet('');
-                    void runPreview(f, selectedTable, { mappingJson: profileJson || undefined });
+                    setSelectedTableIndex(null);
+                    setHeaderOverrides({});
+                    void runPreview(f, selectedTable, {
+                      mappingJson: profileJson || undefined,
+                      tableIdx: null,
+                      hdrOverrides: {},
+                    });
                   }}
                   className="block w-full text-[11px] text-ink file:mr-2 file:rounded-sm file:border-0 file:bg-forest file:px-3 file:py-1 file:text-[11px] file:font-semibold file:text-white hover:file:bg-canopy cursor-pointer"
                 />
-              </label>
+              </div>
 
               <label className="block space-y-1 text-[11px]">
                 <span className="font-semibold text-moss uppercase">Regional Date Format</span>
@@ -434,7 +552,13 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
                 if (!dropped) return;
                 setFile(dropped);
                 setSelectedSheet('');
-                void runPreview(dropped, selectedTable, { mappingJson: profileJson || undefined });
+                setSelectedTableIndex(null);
+                setHeaderOverrides({});
+                void runPreview(dropped, selectedTable, {
+                  mappingJson: profileJson || undefined,
+                  tableIdx: null,
+                  hdrOverrides: {},
+                });
               }}
               className="flex-1 flex flex-col items-center justify-center p-8 text-center text-xs text-moss"
             >
@@ -445,15 +569,24 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
               >
                 <Upload className="h-7 w-7 text-forest" />
                 <div className="text-xs font-semibold text-ink">
-                  Drop a CSV, Excel (.xlsx), or PDF export here
+                  Drop CSV, Excel, PDF, XML, or quote photo here
                 </div>
                 <div className="text-[11px] text-moss">
-                  or click to browse and auto-map into{' '}
-                  <strong className="font-mono text-ink">{selectedTable}</strong>
+                  {autoDetect ? (
+                    <>
+                      or click to browse — Tonoplast will auto-classify &amp; map (fallback:{' '}
+                      <strong className="font-mono text-ink">{selectedTable}</strong>)
+                    </>
+                  ) : (
+                    <>
+                      or click to browse and auto-map into{' '}
+                      <strong className="font-mono text-ink">{selectedTable}</strong>
+                    </>
+                  )}
                 </div>
                 <input
                   type="file"
-                  accept=".csv,.xlsx,.xlsm,.pdf"
+                  accept={DOC_FILE_ACCEPT}
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -461,7 +594,13 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
                     if (!f) return;
                     setFile(f);
                     setSelectedSheet('');
-                    void runPreview(f, selectedTable, { mappingJson: profileJson || undefined });
+                    setSelectedTableIndex(null);
+                    setHeaderOverrides({});
+                    void runPreview(f, selectedTable, {
+                      mappingJson: profileJson || undefined,
+                      tableIdx: null,
+                      hdrOverrides: {},
+                    });
                   }}
                 />
               </label>
@@ -503,6 +642,179 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
                 </div>
               </div>
 
+              {preview.media_kind && preview.media_kind !== 'tabular' && (
+                <div className="shrink-0 border-b border-border bg-ivory/80 px-3 py-2 space-y-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold uppercase tracking-wider text-moss">Document Intake</span>
+                      <span className="rounded-xs border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink">
+                        {preview.media_kind}
+                      </span>
+                      {preview.extraction_method && (
+                        <span className="rounded-xs border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-moss">
+                          {preview.extraction_method}
+                        </span>
+                      )}
+                      {typeof preview.overall_confidence === 'number' && (
+                        <span
+                          className={`rounded-xs border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                            preview.overall_confidence >= 0.85
+                              ? 'border-forest/30 bg-sage-soft text-canopy'
+                              : preview.overall_confidence >= 0.65
+                                ? 'border-warning/40 bg-warning-soft text-warning'
+                                : 'border-danger/30 bg-danger-soft text-danger'
+                          }`}
+                        >
+                          Conf {Math.round(preview.overall_confidence * 100)}%
+                        </span>
+                      )}
+                      {preview.suggested_table && (
+                        <span className="rounded-xs border border-forest/30 bg-sage-soft px-1.5 py-0.5 text-[10px] font-semibold text-canopy">
+                          Detected: {preview.suggested_table}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1">
+                        <span className="text-[10px] font-semibold uppercase text-moss">Extractor</span>
+                        <select
+                          aria-label="Extraction Mode"
+                          value={extractionMode}
+                          onChange={(e) => {
+                            const nextMode = e.target.value as ExtractionMode;
+                            setExtractionMode(nextMode);
+                            setSelectedTableIndex(null);
+                            if (file) {
+                              void runPreview(file, selectedTable, {
+                                mode: nextMode,
+                                tableIdx: null,
+                                mappingJson: profileJson || undefined,
+                              });
+                            }
+                          }}
+                          className="h-6 rounded-sm border border-border bg-surface px-1.5 text-[11px] text-ink"
+                        >
+                          <option value="auto">Auto (Hybrid XML + Layout + OCR)</option>
+                          <option value="layout">Visual PDF Layout</option>
+                          <option value="xml">Embedded E-Invoice XML</option>
+                          <option value="ocr">Local OCR (Scan / Photo)</option>
+                        </select>
+                      </label>
+
+                      {preview.candidate_tables && preview.candidate_tables.length > 1 && (
+                        <label className="inline-flex items-center gap-1">
+                          <span className="text-[10px] font-semibold uppercase text-moss">Table</span>
+                          <select
+                            aria-label="Candidate Table"
+                            value={String(selectedTableIndex ?? preview.selected_table_index ?? 0)}
+                            onChange={(e) => {
+                              const idx = Number(e.target.value);
+                              setSelectedTableIndex(idx);
+                              if (file) {
+                                void runPreview(file, selectedTable, {
+                                  tableIdx: idx,
+                                  mappingJson: profileJson || undefined,
+                                });
+                              }
+                            }}
+                            className="h-6 rounded-sm border border-border bg-surface px-1.5 text-[11px] text-ink"
+                          >
+                            {preview.candidate_tables.map((cand) => (
+                              <option key={cand.table_index} value={String(cand.table_index)}>
+                                #{cand.table_index + 1} (p.{cand.pages.join(',') || '1'} &bull; {cand.row_count} rows &bull;{' '}
+                                {cand.extraction_method})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+
+                  {(preview.xml_visual_discrepancies?.length ||
+                    preview.warnings?.some((w) =>
+                      /LOW_OCR_CONFIDENCE|SUMMARY_ONLY|NO_PO_REFERENCE|Failed parsing/i.test(w),
+                    )) && (
+                    <div className="rounded-xs border border-warning/40 bg-warning-soft px-2.5 py-1.5 text-[11px] text-warning flex items-start gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        {(preview.xml_visual_discrepancies ?? []).map((msg) => (
+                          <div key={msg}>{msg}</div>
+                        ))}
+                        {(preview.warnings ?? [])
+                          .filter((w) => /LOW_OCR_CONFIDENCE|SUMMARY_ONLY|NO_PO_REFERENCE/i.test(w))
+                          .map((msg) => (
+                            <div key={msg}>{msg}</div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-0.5">
+                    {HEADER_FIELD_DEFS.map(({ key, label, placeholder }) => {
+                      const extracted = preview.header_fields?.[key];
+                      const currentVal = headerOverrides[key] ?? extracted?.value ?? '';
+                      const isOverridden = key in headerOverrides;
+                      return (
+                        <label key={key} className="block space-y-0.5">
+                          <div className="flex items-center justify-between gap-1 text-[10px]">
+                            <span className="font-semibold text-moss uppercase">{label}</span>
+                            {isOverridden ? (
+                              <span className="font-mono text-forest font-semibold">edited</span>
+                            ) : extracted ? (
+                              <span
+                                className="font-mono text-moss"
+                                title={`${extracted.source_label}: ${extracted.raw_snippet}`}
+                              >
+                                p.{extracted.page} ({Math.round(extracted.confidence * 100)}%)
+                              </span>
+                            ) : (
+                              <span className="font-mono text-moss/70">not found</span>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            value={currentVal}
+                            placeholder={placeholder}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setHeaderOverrides((prev) => ({ ...prev, [key]: nextVal }));
+                            }}
+                            className="w-full h-6 rounded-sm border border-border bg-surface px-2 font-mono text-[11px] text-ink focus:outline-none focus:border-forest"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  {Object.keys(headerOverrides).length > 0 && (
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHeaderOverrides({});
+                          if (file) void runPreview(file, selectedTable, { hdrOverrides: {} });
+                        }}
+                        className="h-6 px-2 rounded-sm border border-border bg-surface text-[10.5px] font-semibold text-moss hover:text-ink"
+                      >
+                        Reset Header Edits
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !file}
+                        onClick={() => {
+                          if (file) void runPreview(file, selectedTable, { hdrOverrides: headerOverrides });
+                        }}
+                        className="h-6 px-2.5 rounded-sm border border-forest bg-sage-soft text-[10.5px] font-semibold text-canopy hover:bg-forest hover:text-white disabled:opacity-45"
+                      >
+                        Apply Header Overrides
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {(duplicateErrors.length > 0 || missingRequired.length > 0) && (
                 <div className="shrink-0 border-b border-warning/30 bg-warning-soft px-3 py-1.5 text-[11px] text-warning space-y-0.5">
                   {duplicateErrors.map((msg) => (
@@ -535,6 +847,7 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
                     ).map((canon) => {
                       const isReq = preview.required_columns.includes(canon);
                       const selectedSrc = mapping[canon] || UNMAPPED;
+                      const promotedHint = selectedSrc === UNMAPPED ? getPromotedHint(canon) : null;
                       return (
                         <tr key={canon} className="hover:bg-ivory">
                           <td className="px-3 py-1.5 border-r border-border-light font-mono font-semibold text-ink">
@@ -550,7 +863,15 @@ export function ImportMapperTab({ onRefresh, initialTable, initialTableRevision,
                             )}
                           </td>
                           <td className="px-3 py-1.5 border-r border-border-light font-mono text-moss max-w-xs truncate">
-                            {selectedSrc !== UNMAPPED ? preview.sample_values[selectedSrc] : '—'}
+                            {selectedSrc !== UNMAPPED ? (
+                              preview.sample_values[selectedSrc]
+                            ) : promotedHint ? (
+                              <span className="text-forest font-medium" title={promotedHint}>
+                                {promotedHint}
+                              </span>
+                            ) : (
+                              '—'
+                            )}
                           </td>
                           <td className="px-3 py-1">
                             <select

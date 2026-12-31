@@ -126,3 +126,23 @@ reason_codes:
     severity: critical
     description: Supplier SKU could not be matched to any PO line or catalog alias.
     action_hint: Add vendor SKU mapping to SUPPLIER_CATALOG_CROSS_REF.
+  LOW_OCR_CONFIDENCE:
+    category: ingestion
+    severity: warning
+    description: One or more OCR-extracted document cells fell below the 75% recognition confidence threshold.
+    action_hint: Verify extracted quantities, SKUs, and header fields against the source photo/scan before committing.
+  XML_VISUAL_MISMATCH:
+    category: ingestion
+    severity: warning
+    description: Embedded ZUGFeRD/Factur-X XML totals or line counts differ from the visual PDF layout.
+    action_hint: Inspect both XML and visual PDF pages to resolve potential tampering or stylesheet truncation.
+  HEADER_FIELD_INFERRED:
+    category: ingestion
+    severity: info
+    description: Document-level header metadata (invoice number, date, PO reference, or supplier) was promoted onto extracted line items.
+    action_hint: Confirm promoted header values in the preview inspector before committing.
+  SUMMARY_ONLY_DOCUMENT:
+    category: ingestion
+    severity: warning
+    description: Document contains summary monetary totals without itemized line rows (e.g. Factur-X MINIMUM/BASIC WL).
+    action_hint: Verify summary line amount or request an itemized invoice if line-level PO matching is required.

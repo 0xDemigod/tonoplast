@@ -1,0 +1,79 @@
+version: 1
+name: documents-invoices-eu-in
+column_aliases:
+  SUPPLIER_INVOICES:
+    invoice_line_id: ["pos", "position", "pos_nr", "nr", "sl_no", "sr_no", "item_no"]
+    raw_supplier_sku:
+      - "art_nr_lief"
+      - "unsere_art_nr"
+      - "art_nr"
+      - "art_nr_kunde"
+      - "artikelnummer"
+      - "artikel"
+      - "produkt"
+      - "product"
+      - "material_beschreibung"
+      - "art_nr_kunde_art_nr_lief_art_nr_art"
+      - "art_nr_lief_art_nr_kunde_art_nr_art"
+      - "gtin"
+      - "hsn_sac"
+      - "hsn"
+      - "artikelbeschreibung"
+      - "beschreibung"
+      - "bezeichnung"
+      - "description"
+      - "designation"
+      - "particulars"
+      - "item_name"
+    billed_qty: ["menge", "quantite", "quantit", "anzahl"]
+    billed_uom: ["einheit", "meng_einheit", "me", "units", "vke", "vke_geb"]
+    billed_unit_price:
+      - "nettopreis"
+      - "einzelpreis"
+      - "preis_einheit"
+      - "preis"
+      - "einzel"
+      - "prix_unitaire"
+      - "pu_ht"
+      - "prix"
+      - "unit_rate"
+      - "quoted_rate"
+    billed_line_amount:
+      - "positionsbetrag_ohne_ust"
+      - "positions_betrag_ohne_ust"
+      - "positionsbetrag"
+      - "nettobetrag"
+      - "nettowert"
+      - "entgelt"
+      - "gesamtpreis"
+      - "gesamtbetrag"
+      - "betrag"
+      - "netto"
+      - "gesamt"
+      - "summe"
+      - "total"
+      - "montant"
+      - "prix_ht"
+      - "taxable_value"
+      - "value"
+  ASN_LINES_RAW:
+    asn_line_id: ["pos", "position", "sl_no", "sr_no"]
+    raw_supplier_sku:
+      - "art_nr_lief"
+      - "art_nr"
+      - "artikelnummer"
+      - "artikel"
+      - "produkt"
+      - "product"
+      - "beschreibung"
+      - "bezeichnung"
+      - "description"
+      - "particulars"
+      - "item_name"
+    raw_shipped_qty: ["menge", "quantite", "shipped_quantity", "dispatch_quantity"]
+    raw_shipped_uom: ["einheit", "meng_einheit", "me", "units"]
+  PURCHASE_ORDER_LINES:
+    line_number: ["pos", "position", "sl_no", "sr_no"]
+    ordered_qty: ["menge", "quantite", "quoted_qty"]
+    ordered_uom: ["einheit", "meng_einheit", "me", "units"]
+    unit_price: ["nettopreis", "einzelpreis", "preis", "unit_rate", "quoted_rate", "rate"]

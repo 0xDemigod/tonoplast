@@ -372,7 +372,7 @@ export function TopCommandBar({
                   className="w-full px-3 py-1.5 text-left hover:bg-surface-muted flex items-center gap-2 text-ink"
                 >
                   <Upload className="h-3.5 w-3.5 text-forest" />
-                  Import CSV / Excel / PDF...
+                  Import CSV / Excel / PDF / Photo...
                 </button>
                 <a
                   href="/api/v1/export/reconciliation"

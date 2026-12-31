@@ -75,6 +75,17 @@ docs = [
 pdf = [
     "pdfplumber>=0.11.0",
 ]
+ocr = [
+    "pypdfium2>=4.30.0",
+    "pillow>=10.0.0",
+    "rapidocr-onnxruntime>=1.3.0",
+]
+doc = [
+    "pdfplumber>=0.11.0",
+    "pypdfium2>=4.30.0",
+    "pillow>=10.0.0",
+    "rapidocr-onnxruntime>=1.3.0",
+]
 desktop = [
     "pywebview>=5.0.0",
     "pyinstaller>=6.6.0",

@@ -106,3 +106,36 @@ uom_synonyms:
   SHTS: SHT
   TUBES: TUBE
   REAMS: REAM
+  STK: EA
+  STCK: EA
+  ST: EA
+  STUECK: EA
+  STUCK: EA
+  PCE: EA
+  C62: EA
+  H87: EA
+  NAR: EA
+  KGM: KG
+  TNE: MT
+  LBR: LB
+  LTR: LTR
+  MTR: MTR
+  MMT: MM
+  MLT: ML
+  GRM: G
+  XBX: BOX
+  XPK: PK
+  XCT: CTN
+  NAG: EA
+  NAGS: EA
+  HR: HR
+  HRS: HR
+  HOUR: HR
+  HOURS: HR
+  STUNDE: HR
+  STUNDEN: HR
+  METER: MTR
+  LITER: LTR
+  LITRE: LTR
+  LITERS: LTR
+  LITRES: LTR
